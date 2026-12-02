@@ -27,6 +27,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	commonv1alpha1 "github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
@@ -123,7 +124,7 @@ func (e *External) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 
 	return managed.ExternalObservation{
 		ResourceExists:   true,
-		ResourceUpToDate: UpToDate(desired, observed) && StateUpToDate(p.State, st),
+		ResourceUpToDate: UpToDate(desired, observed) && StateUpToDate(p.State, st, specSynced(cr)),
 	}, nil
 }
 
@@ -164,12 +165,19 @@ func (e *External) Update(ctx context.Context, mg resource.Managed) (managed.Ext
 			return managed.ExternalUpdate{}, fmt.Errorf("%s: %w", ErrPutConfig, err)
 		}
 	}
-	if e.status != nil && !StateUpToDate(p.State, e.status) {
+	if e.status != nil && !StateUpToDate(p.State, e.status, specSynced(cr)) {
 		if err := e.client.SetState(ctx, name, StateAction(p.State)); err != nil {
 			return managed.ExternalUpdate{}, fmt.Errorf("%s: %w", ErrSetState, err)
 		}
 	}
 	return managed.ExternalUpdate{}, nil
+}
+
+// specSynced reports whether a reconcile of the current spec generation succeeded. The managed reconciler sets
+// Synced after Observe and Update, so both see the result of the previous reconcile.
+func specSynced(cr resource.Managed) bool {
+	c := cr.GetCondition(xpv2.TypeSynced)
+	return c.Status == corev1.ConditionTrue && c.ObservedGeneration == cr.GetGeneration()
 }
 
 // Delete deletes the connector.

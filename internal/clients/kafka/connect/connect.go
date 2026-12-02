@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -46,6 +47,11 @@ const (
 
 	maxBodyBytes = 1 << 20
 )
+
+// errNotFound marks a 404 that Kafka Connect itself returned. A 404 from a proxy or ingress in front of Connect,
+// for example after connect.url changes, is a plain error, so Observe and Delete never report a connector
+// that still runs as gone.
+var errNotFound = errors.New("not found")
 
 // Client talks to one Kafka Connect cluster.
 type Client struct {
@@ -96,9 +102,9 @@ func New(ctx context.Context, c *kafka.Connect, kube client.Client) (*Client, er
 // GetConfig returns the stored connector config. exists is false when the
 // connector does not exist.
 func (c *Client) GetConfig(ctx context.Context, name string) (cfg map[string]string, exists bool, err error) {
-	code, err := c.do(ctx, http.MethodGet, connectorPath(name, "config"), nil, &cfg)
-	if code == http.StatusNotFound {
-		return nil, false, nil
+	err = c.do(ctx, http.MethodGet, connectorPath(name, "config"), nil, &cfg)
+	if errors.Is(err, errNotFound) {
+		return nil, false, c.confirmAbsent(ctx, name, err)
 	}
 	if err != nil {
 		return nil, false, err
@@ -108,8 +114,7 @@ func (c *Client) GetConfig(ctx context.Context, name string) (cfg map[string]str
 
 // PutConfig creates the connector or replaces its config.
 func (c *Client) PutConfig(ctx context.Context, name string, cfg map[string]string) error {
-	_, err := c.do(ctx, http.MethodPut, connectorPath(name, "config"), cfg, nil)
-	return err
+	return c.do(ctx, http.MethodPut, connectorPath(name, "config"), cfg, nil)
 }
 
 // GetStatus returns the connector and task states. It returns nil when
@@ -117,8 +122,8 @@ func (c *Client) PutConfig(ctx context.Context, name string, cfg map[string]stri
 // connector is created.
 func (c *Client) GetStatus(ctx context.Context, name string) (*Status, error) {
 	st := &Status{}
-	code, err := c.do(ctx, http.MethodGet, connectorPath(name, "status"), nil, st)
-	if code == http.StatusNotFound {
+	err := c.do(ctx, http.MethodGet, connectorPath(name, "status"), nil, st)
+	if errors.Is(err, errNotFound) {
 		return nil, nil
 	}
 	if err != nil {
@@ -130,17 +135,31 @@ func (c *Client) GetStatus(ctx context.Context, name string) (*Status, error) {
 // SetState pauses, resumes or stops the connector. action is one of
 // ActionPause, ActionResume or ActionStop.
 func (c *Client) SetState(ctx context.Context, name, action string) error {
-	_, err := c.do(ctx, http.MethodPut, connectorPath(name, action), nil, nil)
-	return err
+	return c.do(ctx, http.MethodPut, connectorPath(name, action), nil, nil)
 }
 
 // Delete deletes the connector. A connector that does not exist is not an error.
 func (c *Client) Delete(ctx context.Context, name string) error {
-	code, err := c.do(ctx, http.MethodDelete, connectorPath(name, ""), nil, nil)
-	if code == http.StatusNotFound {
-		return nil
+	err := c.do(ctx, http.MethodDelete, connectorPath(name, ""), nil, nil)
+	if errors.Is(err, errNotFound) {
+		return c.confirmAbsent(ctx, name, err)
 	}
 	return err
+}
+
+// confirmAbsent returns nil when GET /connectors succeeds and does not list name, which shows connect.url
+// reaches the Connect API, and an error otherwise. Connect answers an unknown route, such as a wrong path
+// prefix, with the same 404 body as a missing connector, and a missing connector lets Crossplane remove
+// the finalizer. The provider's credentials therefore need access to GET /connectors.
+func (c *Client) confirmAbsent(ctx context.Context, name string, notFound error) error {
+	var names []string
+	if err := c.do(ctx, http.MethodGet, "/connectors", nil, &names); err != nil {
+		return fmt.Errorf("%w, and cannot list connectors to confirm connect.url: %w", notFound, err)
+	}
+	if slices.Contains(names, name) {
+		return fmt.Errorf("%w, but GET /connectors lists the connector", notFound)
+	}
+	return nil
 }
 
 // Close releases idle connections.
@@ -157,36 +176,39 @@ func connectorPath(name, sub string) string {
 }
 
 // do sends a request with an optional JSON body and decodes a 2xx response into out when out is non-nil.
-// It returns the HTTP status code, or 0 when the request did not complete.
+// A 404 whose body is a Kafka Connect error wraps errNotFound.
 // Request bodies never appear in errors because connector configs can hold secrets.
 // The error message Kafka Connect returns does appear, and a validation error can quote the config value it rejects.
-func (c *Client) do(ctx context.Context, method, path string, in, out any) (int, error) {
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	req, err := c.newRequest(ctx, method, path, in)
 	if err != nil {
-		return 0, err
+		return err
 	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%s %s: %w", method, path, err)
+		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only body
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
-		return resp.StatusCode, fmt.Errorf("%s %s: cannot read response: %w", method, path, err)
+		return fmt.Errorf("%s %s: cannot read response: %w", method, path, err)
 	}
 
+	if resp.StatusCode == http.StatusNotFound && isConnectError(resp.StatusCode, data) {
+		return fmt.Errorf("%s %s: %w: %s", method, path, errNotFound, errorMessage(resp.StatusCode, data))
+	}
 	if resp.StatusCode >= http.StatusMultipleChoices {
-		return resp.StatusCode, fmt.Errorf("%s %s: %d: %s", method, path, resp.StatusCode, errorMessage(resp.StatusCode, data))
+		return fmt.Errorf("%s %s: %d: %s", method, path, resp.StatusCode, errorMessage(resp.StatusCode, data))
 	}
 
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
-			return resp.StatusCode, fmt.Errorf("%s %s: cannot decode response: %w", method, path, err)
+			return fmt.Errorf("%s %s: cannot decode response: %w", method, path, err)
 		}
 	}
-	return resp.StatusCode, nil
+	return nil
 }
 
 func (c *Client) newRequest(ctx context.Context, method, path string, in any) (*http.Request, error) {
@@ -222,4 +244,13 @@ func errorMessage(code int, data []byte) string {
 		return e.Message
 	}
 	return http.StatusText(code)
+}
+
+// isConnectError reports whether data is a Kafka Connect error body for status code.
+// Connect sets error_code to the HTTP status; proxies send HTML or their own JSON.
+func isConnectError(code int, data []byte) bool {
+	var e struct {
+		ErrorCode int `json:"error_code"`
+	}
+	return json.Unmarshal(data, &e) == nil && e.ErrorCode == code
 }
