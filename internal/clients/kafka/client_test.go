@@ -1041,42 +1041,44 @@ func TestCacheKey(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	ca := &corev1.Secret{Name: "ca", Namespace: "ns"}
+	ca := &corev1.Secret{Name: "ca", Namespace: "ns", Data: map[string][]byte{"ca.crt": []byte("v1")}}
 	kube := clientfake.NewClientBuilder().WithObjects(ca).Build()
 	caFile := t.TempDir() + "/ca.crt"
 	require.NoError(t, os.WriteFile(caFile, []byte("v1"), 0o600))
 
-	brokers := []byte(`{"brokers":["b:9092"],"tls":{"caCertificateSecretRef":{"name":"ca","namespace":"ns"}}}`)
-	connect := []byte(`{"connect":{"url":"http://c","tls":{"caCertificateFile":"` + caFile + `"}}}`)
+	creds := []byte(`{"brokers":["b:9092"]}`)
+	secretTLS := &TLS{CACertificateSecretRef: &CACertificateSecretRef{Name: "ca", Namespace: "ns"}}
+	fileTLS := &TLS{CACertificateFile: caFile}
 
-	brokersBefore, err := CacheKey(ctx, brokers, kube)
+	secretBefore, err := CacheKey(ctx, creds, secretTLS, kube)
 	require.NoError(t, err)
-	connectBefore, err := CacheKey(ctx, connect, kube)
+	fileBefore, err := CacheKey(ctx, creds, fileTLS, kube)
 	require.NoError(t, err)
 
 	require.NoError(t, kube.Get(ctx, client.ObjectKeyFromObject(ca), ca))
+	ca.Labels = map[string]string{"touched": "yes"}
+	require.NoError(t, kube.Update(ctx, ca))
+	labelled, err := CacheKey(ctx, creds, secretTLS, kube)
+	require.NoError(t, err)
+	assert.Equal(t, secretBefore, labelled, "a metadata change on the CA Secret must keep the key")
+
 	ca.Data = map[string][]byte{"ca.crt": []byte("rotated")}
 	require.NoError(t, kube.Update(ctx, ca))
-	brokersAfter, err := CacheKey(ctx, brokers, kube)
+	secretAfter, err := CacheKey(ctx, creds, secretTLS, kube)
 	require.NoError(t, err)
-	assert.NotEqual(t, brokersBefore, brokersAfter, "a changed CA Secret must change the key")
+	assert.NotEqual(t, secretBefore, secretAfter, "a changed CA Secret must change the key")
 
 	later := time.Now().Add(time.Minute)
 	require.NoError(t, os.Chtimes(caFile, later, later))
-	connectAfter, err := CacheKey(ctx, connect, kube)
+	fileAfter, err := CacheKey(ctx, creds, fileTLS, kube)
 	require.NoError(t, err)
-	assert.NotEqual(t, connectBefore, connectAfter, "a rewritten CA file must change the key")
+	assert.NotEqual(t, fileBefore, fileAfter, "a rewritten CA file must change the key")
 
-	plain := []byte(`{"brokers":["b:9092"]}`)
-	got, err := CacheKey(ctx, plain, nil)
+	got, err := CacheKey(ctx, creds, nil, nil)
 	require.NoError(t, err)
-	assert.Equal(t, plain, got)
+	assert.Equal(t, creds, got)
 
-	malformed := []byte(`not json`)
-	got, err = CacheKey(ctx, malformed, nil)
-	require.NoError(t, err)
-	assert.Equal(t, malformed, got, "the client constructor reports malformed credentials")
-
-	_, err = CacheKey(ctx, []byte(`{"tls":{"clientCertificateSecretRef":{"name":"missing","namespace":"ns"}}}`), kube)
+	missing := &TLS{ClientCertificateSecretRef: &ClientCertificateSecretRef{Name: "missing", Namespace: "ns"}}
+	_, err = CacheKey(ctx, creds, missing, kube)
 	require.ErrorContains(t, err, "cannot get secret ns/missing")
 }

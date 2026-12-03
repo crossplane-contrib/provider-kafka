@@ -2,11 +2,13 @@ package kafka
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -140,41 +142,30 @@ func NewTLSConfig(ctx context.Context, t *TLS, kube client.Client) (*tls.Config,
 	return tc, nil
 }
 
-// CacheKey returns the client cache key for the provider credentials creds.
-// It adds the versions of the TLS Secrets and the modification times of the CA
-// files that the broker and Connect tls blocks reference, so rotating either
-// gives a new client. Malformed creds come back unchanged, because building the
-// client reports them.
-func CacheKey(ctx context.Context, creds []byte, kube client.Client) ([]byte, error) {
-	var cfg Config
-	if err := json.Unmarshal(creds, &cfg); err != nil {
-		return creds, nil //nolint:nilerr // building the client reports malformed credentials
+// CacheKey returns the client cache key for the provider credentials creds
+// and the tls block t that the client uses. It adds a hash of the Secrets
+// and the modification time of the CA file that t references,
+// so rotating either gives a new client.
+func CacheKey(ctx context.Context, creds []byte, t *TLS, kube client.Client) ([]byte, error) {
+	v, err := tlsKey(ctx, t, kube)
+	if err != nil {
+		return nil, err
 	}
-	key := slices.Clone(creds)
-	tlsBlocks := []*TLS{cfg.TLS}
-	if cfg.Connect != nil {
-		tlsBlocks = append(tlsBlocks, cfg.Connect.TLS)
-	}
-	for _, t := range tlsBlocks {
-		v, err := tlsKey(ctx, t, kube)
-		if err != nil {
-			return nil, err
-		}
-		key = append(key, v...)
-	}
-	return key, nil
+	return slices.Concat(creds, v), nil
 }
 
-// tlsKey returns the resource versions of the Secrets t references and the
-// modification time of its CA file.
+// tlsKey returns a hash of the data in the Secrets t references
+// and the modification time of its CA file.
 func tlsKey(ctx context.Context, t *TLS, kube client.Client) ([]byte, error) {
 	if t == nil {
 		return nil, nil
 	}
 	var out []byte
-	// NewTLSConfig reports a missing CA file with a clearer error.
-	if fi, err := os.Stat(t.CACertificateFile); t.CACertificateFile != "" && err == nil {
-		out = fmt.Appendf(out, "%s=%d;", t.CACertificateFile, fi.ModTime().UnixNano())
+	if t.CACertificateFile != "" {
+		// NewTLSConfig reports a missing CA file with a clearer error.
+		if fi, err := os.Stat(t.CACertificateFile); err == nil {
+			out = fmt.Appendf(out, "%s=%d;", t.CACertificateFile, fi.ModTime().UnixNano())
+		}
 	}
 
 	var refs []types.NamespacedName
@@ -193,9 +184,19 @@ func tlsKey(ctx context.Context, t *TLS, kube client.Client) ([]byte, error) {
 		if err := kube.Get(ctx, ref, s); err != nil {
 			return nil, fmt.Errorf("cannot get secret %s: %w", ref, err)
 		}
-		out = fmt.Appendf(out, "%s=%s;", ref, s.ResourceVersion)
+		out = fmt.Appendf(out, "%s=%x;", ref, dataHash(s.Data))
 	}
 	return out, nil
+}
+
+// dataHash returns a hash of a Secret's data. The cache key uses it in place of
+// the resourceVersion, so a label or annotation change on the Secret keeps the client.
+func dataHash(data map[string][]byte) [sha256.Size]byte {
+	var b []byte
+	for _, k := range slices.Sorted(maps.Keys(data)) {
+		b = fmt.Appendf(b, "%s=%d:%s;", k, len(data[k]), data[k])
+	}
+	return sha256.Sum256(b)
 }
 
 // configureClientCertificate sets up client certificate authentication in the TLS config,

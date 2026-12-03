@@ -34,7 +34,9 @@ manage [Kafka](https://kafka.apache.org/) resources.
     ProviderConfig credentials and closes it after `--client-idle-timeout`
     (env `CLIENT_IDLE_TIMEOUT`, default `10m`) without use. When a TLS Secret or
     CA file that the credentials reference changes, the next reconcile builds a
-    new client with the new certificates.
+    new client with the new certificates. To detect the change, every reconcile
+    reads the referenced TLS Secrets; with `--enable-secret-cache=false` each of
+    those reads is a request to the API server.
 
     **TLS**: Enable TLS by adding a `tls` block. Set `insecureSkipVerify: true` to
     skip server certificate verification.

@@ -61,7 +61,12 @@ func Connect(ctx context.Context, cache *kafka.Cache[*connect.Client], kube clie
 		return nil, fmt.Errorf("%s: %w", ErrParseCreds, err)
 	}
 
-	key, err := kafka.CacheKey(ctx, creds, kube)
+	// The key covers only the Connect tls block: this client never uses the broker one.
+	var tlsCfg *kafka.TLS
+	if cfg.Connect != nil {
+		tlsCfg = cfg.Connect.TLS
+	}
+	key, err := kafka.CacheKey(ctx, creds, tlsCfg, kube)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", ErrNewClient, err)
 	}

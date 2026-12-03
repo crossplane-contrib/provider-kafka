@@ -18,6 +18,7 @@ package common
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -35,10 +36,15 @@ type ClientCache interface {
 type NewClientFn func(ctx context.Context, creds []byte, kube client.Client) (*kadm.Client, error)
 
 // KafkaClient returns the client cached for the provider credentials creds, or
-// builds one with newFn, and a func that releases it. A rotated TLS Secret or
-// CA file gets a new client.
+// builds one with newFn, and a func that releases it. A rotated Secret or
+// CA file in the broker tls block gets a new client.
 func KafkaClient(ctx context.Context, cache ClientCache, kube client.Client, creds []byte, newFn NewClientFn) (*kadm.Client, func(), error) {
-	key, err := kafka.CacheKey(ctx, creds, kube)
+	// newFn reports malformed credentials, so they get a key without TLS state.
+	var cfg kafka.Config
+	if err := json.Unmarshal(creds, &cfg); err != nil {
+		cfg = kafka.Config{}
+	}
+	key, err := kafka.CacheKey(ctx, creds, cfg.TLS, kube)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", ErrNewClient, err)
 	}
