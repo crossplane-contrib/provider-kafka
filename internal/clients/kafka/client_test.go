@@ -1037,29 +1037,48 @@ func TestNewTLSConfig(t *testing.T) {
 	}
 }
 
-func TestSecretVersions(t *testing.T) {
+func TestCacheKey(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	ca := &corev1.Secret{Name: "ca", Namespace: "ns"}
+	ca := &corev1.Secret{Name: "ca", Namespace: "ns", Data: map[string][]byte{"ca.crt": []byte("v1")}}
 	kube := clientfake.NewClientBuilder().WithObjects(ca).Build()
-	in := &TLS{CACertificateSecretRef: &CACertificateSecretRef{Name: "ca", Namespace: "ns"}}
+	caFile := t.TempDir() + "/ca.crt"
+	require.NoError(t, os.WriteFile(caFile, []byte("v1"), 0o600))
 
-	before, err := SecretVersions(ctx, in, kube)
+	creds := []byte(`{"brokers":["b:9092"]}`)
+	secretTLS := &TLS{CACertificateSecretRef: &CACertificateSecretRef{Name: "ca", Namespace: "ns"}}
+	fileTLS := &TLS{CACertificateFile: caFile}
+
+	secretBefore, err := CacheKey(ctx, creds, secretTLS, kube)
 	require.NoError(t, err)
-	assert.NotEmpty(t, before)
+	fileBefore, err := CacheKey(ctx, creds, fileTLS, kube)
+	require.NoError(t, err)
 
 	require.NoError(t, kube.Get(ctx, client.ObjectKeyFromObject(ca), ca))
+	ca.Labels = map[string]string{"touched": "yes"}
+	require.NoError(t, kube.Update(ctx, ca))
+	labelled, err := CacheKey(ctx, creds, secretTLS, kube)
+	require.NoError(t, err)
+	assert.Equal(t, secretBefore, labelled, "a metadata change on the CA Secret must keep the key")
+
 	ca.Data = map[string][]byte{"ca.crt": []byte("rotated")}
 	require.NoError(t, kube.Update(ctx, ca))
-	after, err := SecretVersions(ctx, in, kube)
+	secretAfter, err := CacheKey(ctx, creds, secretTLS, kube)
 	require.NoError(t, err)
-	assert.NotEqual(t, before, after, "a changed secret must change the cache key")
+	assert.NotEqual(t, secretBefore, secretAfter, "a changed CA Secret must change the key")
 
-	none, err := SecretVersions(ctx, nil, kube)
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(caFile, later, later))
+	fileAfter, err := CacheKey(ctx, creds, fileTLS, kube)
 	require.NoError(t, err)
-	assert.Empty(t, none)
+	assert.NotEqual(t, fileBefore, fileAfter, "a rewritten CA file must change the key")
 
-	_, err = SecretVersions(ctx, &TLS{CACertificateSecretRef: &CACertificateSecretRef{Name: "missing", Namespace: "ns"}}, kube)
+	got, err := CacheKey(ctx, creds, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, creds, got)
+
+	missing := &TLS{ClientCertificateSecretRef: &ClientCertificateSecretRef{Name: "missing", Namespace: "ns"}}
+	_, err = CacheKey(ctx, creds, missing, kube)
 	require.ErrorContains(t, err, "cannot get secret ns/missing")
 }

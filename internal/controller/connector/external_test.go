@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/crossplane-contrib/provider-kafka/apis/cluster/connector/v1alpha1"
 	commonv1alpha1 "github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
@@ -372,4 +373,17 @@ func TestConnect_ReusesClient(t *testing.T) {
 	assert.Same(t, first.(*External).client, second.(*External).client)
 	require.NoError(t, first.Disconnect(ctx))
 	require.NoError(t, second.Disconnect(ctx))
+}
+
+// TestConnect_IgnoresBrokerTLS checks that a Connector does not read the
+// broker tls block, which its Kafka Connect client never uses.
+func TestConnect_IgnoresBrokerTLS(t *testing.T) {
+	t.Parallel()
+
+	creds := []byte(`{"tls":{"caCertificateSecretRef":{"name":"missing","namespace":"ns"}},"connect":{"url":"http://connect:8083"}}`)
+	ctx := context.Background()
+
+	ext, err := Connect(ctx, &kafka.Cache[*connect.Client]{}, clientfake.NewClientBuilder().Build(), creds)
+	require.NoError(t, err)
+	require.NoError(t, ext.Disconnect(ctx))
 }
