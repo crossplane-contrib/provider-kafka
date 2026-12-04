@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/conditions"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/fake"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
@@ -52,6 +53,8 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/connectors":
+		writeJSON(w, []string{})
 	case r.Method == http.MethodGet && path == "/config":
 		if f.config == nil {
 			notFound()
@@ -299,6 +302,38 @@ func TestUpdate(t *testing.T) {
 			assert.Equal(t, tc.wantCalls, tc.fake.calls)
 		})
 	}
+}
+
+// TestFailedConnectorPausedOnce covers a spec change to paused while the connector is FAILED: the
+// pause goes out once, so a later restart honours it, and polls after a successful sync send nothing.
+func TestFailedConnectorPausedOnce(t *testing.T) {
+	t.Parallel()
+
+	paused := heartbeat
+	paused.State = commonv1alpha1.ConnectorStatePaused
+	f := &fakeConnect{config: storedHeartbeat(), state: "FAILED", tasks: []string{"FAILED"}}
+	e := newExternal(t, f)
+	cr := newConnectorCR(paused)
+	cr.SetGeneration(2)
+	cr.SetConditions(xpv2.ReconcileSuccess().WithObservedGeneration(1))
+
+	reconcile := func() {
+		t.Helper()
+		obs, err := e.Observe(context.Background(), cr)
+		require.NoError(t, err)
+		if !obs.ResourceUpToDate {
+			_, err = e.Update(context.Background(), cr)
+			require.NoError(t, err)
+		}
+		// What the managed reconciler records after a successful reconcile, through the same manager.
+		new(conditions.ObservedGenerationPropagationManager).For(cr).MarkConditions(xpv2.ReconcileSuccess())
+	}
+
+	reconcile()
+	assert.Equal(t, []string{"PUT /pause"}, f.calls)
+	reconcile()
+	reconcile()
+	assert.Equal(t, []string{"PUT /pause"}, f.calls)
 }
 
 func TestDelete(t *testing.T) {

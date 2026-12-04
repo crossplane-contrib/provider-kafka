@@ -28,6 +28,11 @@ func fakeConnect(t *testing.T, status int, body string) (*Client, *request) {
 	t.Helper()
 	got := &request{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// confirmAbsent lists connectors after a 404; answer it without recording it.
+		if r.Method == http.MethodGet && r.URL.Path == "/connectors" {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		got.method, got.path = r.Method, r.URL.EscapedPath()
 		got.user, got.pass, _ = r.BasicAuth()
 		if r.ContentLength > 0 {
@@ -81,6 +86,16 @@ func TestGetConfig(t *testing.T) {
 			status:  http.StatusInternalServerError,
 			body:    `{"error_code":500,"message":"boom"}`,
 			wantErr: "boom",
+		},
+		"ProxyNotFound": {
+			status:  http.StatusNotFound,
+			body:    `<html><body>404 Not Found</body></html>`,
+			wantErr: "404",
+		},
+		"ProxyNotFoundJSON": {
+			status:  http.StatusNotFound,
+			body:    `{"message":"no Route matched with those values"}`,
+			wantErr: "no Route matched",
 		},
 	}
 
@@ -157,6 +172,72 @@ func TestGetStatus_NotYetWritten(t *testing.T) {
 	assert.Nil(t, st)
 }
 
+// TestWrongPathPrefix covers connect.url with a path prefix that reaches Connect but no route:
+// Connect answers every request, including GET /connectors, with its own 404 body.
+func TestWrongPathPrefix(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error_code":404,"message":"HTTP 404 Not Found"}`))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(context.Background(), &kafka.Connect{URL: srv.URL + "/wrong"}, nil)
+	require.NoError(t, err)
+
+	_, exists, err := c.GetConfig(context.Background(), "a")
+	require.ErrorContains(t, err, "cannot list connectors")
+	assert.False(t, exists)
+	require.ErrorContains(t, c.Delete(context.Background(), "a"), "cannot list connectors")
+}
+
+// TestConfirmAbsent covers a Connect 404 for the connector followed by a GET /connectors
+// that does not confirm it: the listing is denied, or it still names the connector.
+func TestConfirmAbsent(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		listStatus int
+		listBody   string
+		wantErr    string
+	}{
+		"ListForbidden":  {listStatus: http.StatusForbidden, listBody: `{"error_code":403,"message":"denied"}`, wantErr: "cannot list connectors"},
+		"StillInListing": {listStatus: http.StatusOK, listBody: `["a"]`, wantErr: "lists the connector"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/connectors" {
+					w.WriteHeader(tc.listStatus)
+					_, _ = w.Write([]byte(tc.listBody))
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error_code":404,"message":"Connector a not found"}`))
+			}))
+			t.Cleanup(srv.Close)
+			c, err := New(context.Background(), &kafka.Connect{URL: srv.URL}, nil)
+			require.NoError(t, err)
+
+			_, exists, err := c.GetConfig(context.Background(), "a")
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.False(t, exists)
+			require.ErrorContains(t, c.Delete(context.Background(), "a"), tc.wantErr)
+		})
+	}
+}
+
+func TestGetStatus_ProxyNotFound(t *testing.T) {
+	t.Parallel()
+
+	c, _ := fakeConnect(t, http.StatusNotFound, `<html>404 Not Found</html>`)
+
+	_, err := c.GetStatus(context.Background(), "a")
+	require.ErrorContains(t, err, "404")
+}
+
 func TestSetState(t *testing.T) {
 	t.Parallel()
 
@@ -182,7 +263,9 @@ func TestDelete(t *testing.T) {
 	}{
 		"Deleted":  {status: http.StatusNoContent},
 		"NotFound": {status: http.StatusNotFound, body: `{"error_code":404,"message":"not found"}`},
-		"Conflict": {status: http.StatusConflict, body: `{"error_code":409,"message":"rebalance"}`, wantErr: "rebalance"},
+		// A proxy 404 must fail so the finalizer stays while the connector may still run.
+		"ProxyNotFound": {status: http.StatusNotFound, body: `<html>404 Not Found</html>`, wantErr: "404"},
+		"Conflict":      {status: http.StatusConflict, body: `{"error_code":409,"message":"rebalance"}`, wantErr: "rebalance"},
 	}
 
 	for name, tc := range cases {

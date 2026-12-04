@@ -89,23 +89,36 @@ func TestStateUpToDate(t *testing.T) {
 	cases := map[string]struct {
 		desired  commonv1alpha1.ConnectorState
 		observed string
-		want     bool
+		tasks    []string
+		// notSynced means the current spec generation has not reconciled successfully yet.
+		notSynced bool
+		want      bool
 	}{
-		"RunningRunning":    {desired: commonv1alpha1.ConnectorStateRunning, observed: "RUNNING", want: true},
-		"DefaultIsRunning":  {desired: "", observed: "RUNNING", want: true},
-		"RunningPaused":     {desired: commonv1alpha1.ConnectorStateRunning, observed: "PAUSED"},
-		"PausedPaused":      {desired: commonv1alpha1.ConnectorStatePaused, observed: "PAUSED", want: true},
-		"StoppedRunning":    {desired: commonv1alpha1.ConnectorStateStopped, observed: "RUNNING"},
-		"RunningFailed":     {desired: commonv1alpha1.ConnectorStateRunning, observed: "FAILED", want: true},
-		"DefaultUnassigned": {desired: "", observed: "UNASSIGNED", want: true},
-		"StoppedFailed":     {desired: commonv1alpha1.ConnectorStateStopped, observed: "FAILED"},
-		"PausedUnassigned":  {desired: commonv1alpha1.ConnectorStatePaused, observed: "UNASSIGNED"},
+		"RunningRunning":           {desired: commonv1alpha1.ConnectorStateRunning, observed: "RUNNING", want: true},
+		"DefaultIsRunning":         {desired: "", observed: "RUNNING", want: true},
+		"RunningPaused":            {desired: commonv1alpha1.ConnectorStateRunning, observed: "PAUSED"},
+		"PausedPaused":             {desired: commonv1alpha1.ConnectorStatePaused, observed: "PAUSED", want: true},
+		"StoppedRunning":           {desired: commonv1alpha1.ConnectorStateStopped, observed: "RUNNING"},
+		"RunningFailed":            {desired: commonv1alpha1.ConnectorStateRunning, observed: "FAILED", want: true},
+		"DefaultUnassigned":        {desired: "", observed: "UNASSIGNED", want: true},
+		"StoppedFailedNoTasks":     {desired: commonv1alpha1.ConnectorStateStopped, observed: "FAILED", want: true},
+		"PausedUnassignedNoTasks":  {desired: commonv1alpha1.ConnectorStatePaused, observed: "UNASSIGNED", want: true},
+		"PausedFailedTasksPaused":  {desired: commonv1alpha1.ConnectorStatePaused, observed: "FAILED", tasks: []string{"PAUSED", "FAILED"}, want: true},
+		"PausedFailedTaskRunning":  {desired: commonv1alpha1.ConnectorStatePaused, observed: "FAILED", tasks: []string{"PAUSED", "RUNNING"}},
+		"StoppedFailedTaskPaused":  {desired: commonv1alpha1.ConnectorStateStopped, observed: "FAILED", tasks: []string{"PAUSED"}},
+		"StoppedUnassignedTaskRun": {desired: commonv1alpha1.ConnectorStateStopped, observed: "UNASSIGNED", tasks: []string{"RUNNING"}},
+		"PausedTaskUnassigned":     {desired: commonv1alpha1.ConnectorStatePaused, observed: "UNASSIGNED", tasks: []string{"UNASSIGNED"}, want: true},
+		"PausedFailedNotSynced":    {desired: commonv1alpha1.ConnectorStatePaused, observed: "FAILED", tasks: []string{"FAILED"}, notSynced: true},
+		"RunningFailedNotSynced":   {desired: commonv1alpha1.ConnectorStateRunning, observed: "FAILED", notSynced: true, want: true},
+		"PausedUnknownNoTasks":     {desired: commonv1alpha1.ConnectorStatePaused, observed: "RESTARTING"},
+		"PausedEmptyNoTasks":       {desired: commonv1alpha1.ConnectorStatePaused, observed: ""},
+		"RunningUnknown":           {desired: commonv1alpha1.ConnectorStateRunning, observed: "RESTARTING", want: true},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, StateUpToDate(tc.desired, status(tc.observed)))
+			assert.Equal(t, tc.want, StateUpToDate(tc.desired, status(tc.observed, tc.tasks...), !tc.notSynced))
 		})
 	}
 }

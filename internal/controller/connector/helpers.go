@@ -23,6 +23,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"time"
 
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 
@@ -41,6 +42,10 @@ const (
 	ErrDelete       = "cannot delete connector"
 )
 
+// ReconcileTimeout bounds one Connector reconcile. Kafka Connect allows 90s per REST request, and a config PUT
+// can spend most of that on validation (Debezium, JDBC), so the runtime's 1 minute default is too short.
+const ReconcileTimeout = 3 * time.Minute
+
 // Connector config keys managed through dedicated spec fields.
 const (
 	KeyClass    = "connector.class"
@@ -50,9 +55,11 @@ const (
 
 // Kafka Connect connector and task states.
 const (
-	stateRunning = "RUNNING"
-	statePaused  = "PAUSED"
-	stateStopped = "STOPPED"
+	stateRunning    = "RUNNING"
+	statePaused     = "PAUSED"
+	stateStopped    = "STOPPED"
+	stateFailed     = "FAILED"
+	stateUnassigned = "UNASSIGNED"
 )
 
 // Desired returns the connector config to send to Kafka Connect. Kafka
@@ -78,17 +85,35 @@ func UpToDate(desired, observed map[string]string) bool {
 	return maps.Equal(desired, observed)
 }
 
-// StateUpToDate reports whether the connector is in the desired state. FAILED
-// and UNASSIGNED are not drift when the connector should run, because resume
-// cannot fix them, and Condition reports them. They are drift when it should
-// be paused or stopped, because those actions still reach its tasks.
-func StateUpToDate(desired commonv1alpha1.ConnectorState, s *connect.Status) bool {
+// StateUpToDate reports whether the connector is in the desired state. FAILED and UNASSIGNED are not drift when
+// the connector should run, because resume cannot fix them, and Condition reports them.
+// When it should be paused or stopped, Kafka Connect leaves a FAILED connector as it is, but the action
+// still reaches its tasks and sets the target state a later restart uses. The action is due once per spec
+// change (synced is false until a reconcile of the current generation succeeds) and again while a task is
+// in a state the action can still change. A FAILED or UNASSIGNED task is not one: no worker runs it.
+// Counting the connector itself would resend the action on every poll.
+// Any other connector state is drift unless the connector should run.
+func StateUpToDate(desired commonv1alpha1.ConnectorState, s *connect.Status, synced bool) bool {
 	want := wantState(desired)
 	switch s.Connector.State {
 	case stateRunning, statePaused, stateStopped:
 		return s.Connector.State == want
+	case stateFailed, stateUnassigned:
+	default:
+		return want == stateRunning
 	}
-	return want == stateRunning
+	if want == stateRunning {
+		return true
+	}
+	if !synced {
+		return false
+	}
+	for _, t := range s.Tasks {
+		if t.State != want && t.State != stateFailed && t.State != stateUnassigned {
+			return false
+		}
+	}
+	return true
 }
 
 // StateAction returns the REST action that moves a connector to desired.

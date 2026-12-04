@@ -204,6 +204,9 @@ For AWS MSK Connect, use the `kafkaconnect` group of [provider-upjet-aws](https:
 Add a `connect` block to the provider secret. `basicAuth` and `tls` are optional,
 and `tls` accepts the same options as the broker `tls` block.
 A secret with only a `connect` block is enough for Connector resources.
+The Connect credentials need access to `GET /connectors`.
+When Connect answers 404 for a connector, the provider lists the connectors to confirm
+that `url` reaches the Connect API before it treats the connector as missing.
 
 ```json
 "connect": {
@@ -239,6 +242,10 @@ Set `connector.class`, `tasks.max` and the connector name through `class`,
 Ready when the connector and all of its tasks are in that state, and
 `status.atProvider` lists the connector and task states. `stopped` needs
 Kafka Connect 3.5 or later.
+
+Kafka Connect validates the config on every create and update, and some connectors,
+such as Debezium and JDBC, connect to their external system to do it.
+One Connector reconcile may take up to 3 minutes.
 
 The provider does not restart failed connectors or tasks.
 The resource stays not Ready until you restart them through the Connect REST API
