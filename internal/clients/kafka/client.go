@@ -306,7 +306,7 @@ func newAwsMskIamMechanism(ctx context.Context, saslCfg *SASL) (sasl.Mechanism, 
 			})
 		expiryWindow := defaultIAMCredentialsExpiryWindow
 		if saslCfg.IAMCredentialsExpiryWindow != "" {
-			if d, err := time.ParseDuration(saslCfg.IAMCredentialsExpiryWindow); err == nil && d <= 15*time.Minute {
+			if d, err := time.ParseDuration(saslCfg.IAMCredentialsExpiryWindow); err == nil && d >= 0 && d <= 15*time.Minute {
 				expiryWindow = d
 			}
 		}

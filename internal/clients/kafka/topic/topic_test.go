@@ -649,8 +649,14 @@ func TestUpdateConfig(t *testing.T) {
 	})
 	require.NoError(t, err, "Update config should succeed")
 
-	got, err := Get(ctx, client, topicName)
-	require.NoError(t, err)
+	// Brokers apply config changes from the KRaft metadata log asynchronously,
+	// so a DescribeConfigs right after the update can still return the old value.
+	var got *Topic
+	require.Eventually(t, func() bool {
+		got, err = Get(ctx, client, topicName)
+		return err == nil && got.Config[configKeyRetentionMs] != nil &&
+			*got.Config[configKeyRetentionMs] == newRetention
+	}, 10*time.Second, 200*time.Millisecond, "updated retention.ms not visible")
 
 	assert.Equal(t, topicName, got.Name)
 	assert.NotEmpty(t, got.ID, "ID must be populated")
