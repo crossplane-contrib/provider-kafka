@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
@@ -41,6 +42,21 @@ const (
 
 // ErrCannotDecreasePartitions indicates that reducing partition count is not supported by Kafka.
 var ErrCannotDecreasePartitions = errors.New("cannot decrease topic partitions")
+
+// UnknownConfigs returns, sorted, the spec config keys the broker doesn't describe.
+// The broker rejects these keys with INVALID_CONFIG: they were removed in its Kafka version
+// (e.g. Kafka 4.0 dropped message.format.version), are newer than the broker, or are typos.
+// The provider skips them, as retrying an update the broker always rejects would never reconcile.
+func UnknownConfigs(spec, observed map[string]*string) []string {
+	var unknown []string
+	for k := range spec {
+		if _, ok := observed[k]; !ok {
+			unknown = append(unknown, k)
+		}
+	}
+	slices.Sort(unknown)
+	return unknown
+}
 
 // Get gets the topic from Kafka side and returns a Topic object.
 func Get(ctx context.Context, client *kadm.Client, name string) (*Topic, error) {
@@ -97,7 +113,7 @@ func Create(ctx context.Context, client *kadm.Client, topic *Topic) error {
 		return errors.New(errNoCreateResponseForTopic)
 	}
 	if t.Err != nil && !errors.Is(t.Err, kerr.TopicAlreadyExists) {
-		return fmt.Errorf("%s: %w", errCannotCreateTopic, t.Err)
+		return fmt.Errorf("%s: %w: %s", errCannotCreateTopic, t.Err, t.ErrMessage)
 	}
 
 	return nil
@@ -175,7 +191,11 @@ func UpdateReplicationFactor() error {
 func updateConfigs(ctx context.Context, client *kadm.Client, desired *Topic, existing *Topic) error {
 	var changes []kadm.AlterConfig
 	for key, value := range desired.Config {
-		if stringValue(value) != stringValue(existing.Config[key]) {
+		observed, ok := existing.Config[key]
+		if !ok {
+			continue // the broker doesn't know this key and would reject the whole batch: see UnknownConfigs
+		}
+		if stringValue(value) != stringValue(observed) {
 			changes = append(changes, kadm.AlterConfig{
 				Op:    kadm.SetConfig,
 				Name:  key,
@@ -191,7 +211,8 @@ func updateConfigs(ctx context.Context, client *kadm.Client, desired *Topic, exi
 		return fmt.Errorf("%s: %w", errCannotUpdateTopicConfigs, err)
 	}
 	if len(r) > 0 && r[0].Err != nil {
-		return fmt.Errorf("%s: %w", errCannotUpdateTopicConfigs, r[0].Err)
+		// ErrMessage names the rejected key; Err alone is only the generic error code.
+		return fmt.Errorf("%s: %w: %s", errCannotUpdateTopicConfigs, r[0].Err, r[0].ErrMessage)
 	}
 	return nil
 }
@@ -222,9 +243,9 @@ func (t *Topic) ToObservation() v1alpha1.TopicObservation {
 	}
 }
 
-// IsUpToDate returns true if the supplied Kubernetes resource matches the
-// supplied Kafka Topic. Spec config keys not present in observed or with
-// different values trigger an update. Broker defaults not in spec are ignored.
+// IsUpToDate returns true if the supplied Kubernetes resource matches the supplied Kafka Topic.
+// Spec config keys with different values trigger an update.
+// Broker defaults not in spec are ignored, and so are spec keys the broker doesn't describe (see UnknownConfigs).
 func IsUpToDate(in *v1alpha1.TopicParameters, observed *Topic) bool {
 	if in.Partitions != int(observed.Partitions) {
 		return false
@@ -234,7 +255,10 @@ func IsUpToDate(in *v1alpha1.TopicParameters, observed *Topic) bool {
 	}
 	for k, v := range in.Config {
 		observedConfigValue, ok := observed.Config[k]
-		if !ok || stringValue(v) != stringValue(observedConfigValue) {
+		if !ok {
+			continue // the broker doesn't know this key, so it can't drift: see UnknownConfigs
+		}
+		if stringValue(v) != stringValue(observedConfigValue) {
 			return false
 		}
 	}

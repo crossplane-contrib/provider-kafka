@@ -138,6 +138,31 @@ The IAM role needs at minimum the following permissions to manage topics:
 }
 ```
 
+## Topic config
+
+The provider compares and updates only the keys set in `spec.forProvider.config`.
+Broker defaults that the spec doesn't set are left alone; `status.atProvider.config` shows them.
+
+The provider ignores spec keys that the broker doesn't know. A key counts as unknown when the broker leaves it out
+of its `DescribeConfigs` response: a typo such as `retention.mss`, a config newer than the broker, or a config that
+a newer Kafka removed. The provider skips such keys when it checks for drift and when it updates the topic,
+so the rest of the config still reconciles. Kafka 4.0 removed `message.format.version`,
+`message.downconversion.enable` and `message.timestamp.difference.max.ms`, so a Topic written for a 3.x cluster
+keeps working after the upgrade.
+
+While the spec has unknown keys, the Topic carries the condition `ConfigIgnored=True` with reason `UnknownToBroker`,
+and its message lists the keys. Remove them from the spec and the condition turns `False`.
+
+```console
+kubectl get topic.topic.kafka.crossplane.io my-topic \
+  -o jsonpath='{.status.conditions[?(@.type=="ConfigIgnored")].message}'
+```
+
+Creating a topic sends every key, since there is no existing topic config to check against.
+A new Topic with an unknown key fails with `INVALID_CONFIG`, and the error names the key.
+The same happens when the broker knows a key but rejects its value,
+for example `segment.bytes` below 1 MB on Kafka 4.0 and later.
+
 ## Provider flags
 
 **Debug logging**: Pass `--debug` (or `-d`) to enable verbose logging for both the controller-runtime

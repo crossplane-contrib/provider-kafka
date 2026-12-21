@@ -27,6 +27,8 @@ import (
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/crossplane-contrib/provider-kafka/apis/cluster/topic/v1alpha1"
 	common "github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
@@ -207,6 +209,61 @@ func TestPopulateTopicAtProvider(t *testing.T) {
 
 			if diff := cmp.Diff(tc.want, cr.Status.AtProvider); diff != "" {
 				t.Errorf("\n%s\natProvider: -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestSetConfigIgnored(t *testing.T) {
+	t.Parallel()
+
+	v := "1"
+	observed := &kafkatopic.Topic{Config: map[string]*string{testRetentionMS: &v}}
+	removed := map[string]*string{testRetentionMS: &v, "message.format.version": &v}
+	valid := map[string]*string{testRetentionMS: &v}
+
+	cases := map[string]struct {
+		reason     string
+		spec       map[string]*string
+		previously corev1.ConditionStatus
+		want       corev1.ConditionStatus
+	}{
+		"ValidSpec_NoCondition": {
+			reason: "A topic that never had unknown keys must not get the condition",
+			spec:   valid,
+			want:   corev1.ConditionUnknown,
+		},
+		"UnknownKey_True": {
+			reason: "A spec key the broker doesn't describe must set the condition",
+			spec:   removed,
+			want:   corev1.ConditionTrue,
+		},
+		"KeyRemovedFromSpec_False": {
+			reason:     "Dropping the unknown key from the spec must clear the condition",
+			spec:       valid,
+			previously: corev1.ConditionTrue,
+			want:       corev1.ConditionFalse,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cr := &v1alpha1.Topic{}
+			if tc.previously != "" {
+				setConfigIgnored(cr, &kafkatopic.Topic{})
+				cr.Spec.ForProvider.Config = removed
+				setConfigIgnored(cr, observed)
+				require.Equal(t, tc.previously, cr.GetCondition(TypeConfigIgnored).Status)
+			}
+			cr.Spec.ForProvider.Config = tc.spec
+
+			setConfigIgnored(cr, observed)
+
+			got := cr.GetCondition(TypeConfigIgnored)
+			assert.Equal(t, tc.want, got.Status, tc.reason)
+			if tc.want == corev1.ConditionTrue {
+				assert.Contains(t, got.Message, "message.format.version")
 			}
 		})
 	}

@@ -62,7 +62,10 @@ spec:
                   config:
                     additionalProperties:
                       type: string
-                    description: Config is an optional map of string key/ value pairs.
+                    description: |-
+                      Config is an optional map of topic config keys and values. Only these keys are reconciled.
+                      The provider skips keys the broker doesn't know, such as typos or configs a newer Kafka removed,
+                      and lists them in the ConfigIgnored condition. Creating a topic with such a key fails.
                     type: object
                   partitions:
                     description: Partitions defines the number of partitions the topic

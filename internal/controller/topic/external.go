@@ -29,10 +29,21 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/twmb/franz-go/pkg/kadm"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	commonv1alpha1 "github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
 	kafkatopic "github.com/crossplane-contrib/provider-kafka/internal/clients/kafka/topic"
 	"github.com/crossplane-contrib/provider-kafka/internal/controller/common"
+)
+
+// TypeConfigIgnored is True while the spec has config keys the broker doesn't describe, which the provider skips.
+const TypeConfigIgnored xpv2.ConditionType = "ConfigIgnored"
+
+// Reasons for the ConfigIgnored condition.
+const (
+	ReasonUnknownToBroker xpv2.ConditionReason = "UnknownToBroker"
+	ReasonConfigApplied   xpv2.ConditionReason = "ConfigApplied"
 )
 
 // Resource is a Topic managed resource of either scope.
@@ -85,11 +96,35 @@ func (e *External) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 
 	*cr.GetTopicObservation() = tpc.ToObservation()
 	cr.SetConditions(xpv2.Available())
+	setConfigIgnored(cr, tpc)
 
 	return managed.ExternalObservation{
 		ResourceExists:   true,
 		ResourceUpToDate: isResourceUpToDate(cr, statusPopulated, tpc),
 	}, nil
+}
+
+// setConfigIgnored sets the ConfigIgnored condition while the spec has config keys the broker doesn't describe,
+// as the provider skips those keys. Topics that never had such keys don't get the condition at all.
+func setConfigIgnored(cr Resource, observed *kafkatopic.Topic) {
+	keys := kafkatopic.UnknownConfigs(cr.GetTopicParameters().Config, observed.Config)
+	if len(keys) == 0 && cr.GetCondition(TypeConfigIgnored).Status == corev1.ConditionUnknown {
+		return
+	}
+	c := xpv2.Condition{
+		Type:               TypeConfigIgnored,
+		Status:             corev1.ConditionFalse,
+		Reason:             ReasonConfigApplied,
+		LastTransitionTime: metav1.Now(),
+	}
+	if len(keys) > 0 {
+		c.Status = corev1.ConditionTrue
+		c.Reason = ReasonUnknownToBroker
+		c.Message = "the broker doesn't know these config keys, so they are not applied: " + strings.Join(keys, ", ") +
+			". Remove them from the spec: they may be misspelled, or removed in this Kafka version (Kafka 4.0 removed " +
+			"message.format.version, message.downconversion.enable and message.timestamp.difference.max.ms)"
+	}
+	cr.SetConditions(c.WithObservedGeneration(cr.GetGeneration()))
 }
 
 func isResourceUpToDate(cr Resource, statusPopulated bool, observed *kafkatopic.Topic) bool {

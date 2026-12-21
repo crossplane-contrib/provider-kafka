@@ -20,7 +20,9 @@ type TopicParameters struct {
 	// Partitions defines the number of partitions the topic should have.
 	// +kubebuilder:validation:Minimum:=1
 	Partitions int `json:"partitions"`
-	// Config is an optional map of string key/ value pairs.
+	// Config is an optional map of topic config keys and values. Only these keys are reconciled.
+	// The provider skips keys the broker doesn't know, such as typos or configs a newer Kafka removed,
+	// and lists them in the ConfigIgnored condition. Creating a topic with such a key fails.
 	// +optional
 	Config map[string]*string `json:"config,omitempty"`
 }

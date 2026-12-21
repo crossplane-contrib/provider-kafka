@@ -327,7 +327,7 @@ func TestIsUpToDate(t *testing.T) {
 			},
 			want: false,
 		},
-		"SpecHasUnknownKey_NotUpToDate": {
+		"SpecHasUnknownKey_Skipped": {
 			in: &v1alpha1.TopicParameters{
 				ReplicationFactor: 1,
 				Partitions:        1,
@@ -341,7 +341,7 @@ func TestIsUpToDate(t *testing.T) {
 				Partitions:        1,
 				Config:            map[string]*string{configKeyRetentionMs: &retentionMs},
 			},
-			want: false,
+			want: true,
 		},
 		"ObservedHasExtraKeys_ServerDefaults": {
 			in: &v1alpha1.TopicParameters{
@@ -409,6 +409,35 @@ func TestIsUpToDate(t *testing.T) {
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("IsUpToDate() mismatch (-want +got):\n%s", diff)
 			}
+		})
+	}
+}
+
+func TestUnknownConfigs(t *testing.T) {
+	t.Parallel()
+
+	v := "1"
+	observed := map[string]*string{configKeyRetentionMs: &v, "cleanup.policy": &v}
+
+	cases := map[string]struct {
+		spec map[string]*string
+		want []string
+	}{
+		"NilSpec":      {spec: nil, want: nil},
+		"AllDescribed": {spec: map[string]*string{configKeyRetentionMs: &v}, want: nil},
+		"SortedUnknown": {
+			spec: map[string]*string{
+				configKeyRetentionMs:                  &v,
+				"message.timestamp.difference.max.ms": &v,
+				"message.format.version":              &v,
+			},
+			want: []string{"message.format.version", "message.timestamp.difference.max.ms"},
+		},
+	}
+	for name, tt := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, UnknownConfigs(tt.spec, observed))
 		})
 	}
 }
