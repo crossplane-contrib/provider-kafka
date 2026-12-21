@@ -696,6 +696,62 @@ func TestUpdateConfig(t *testing.T) {
 		"status.atProvider.config should reflect the updated retention.ms")
 }
 
+// TestUpdateConfig_SkipsUnknownKeys verifies that a config key the broker doesn't describe, here
+// message.format.version (removed in Kafka 4.0), doesn't block the other changes in the same update.
+// The test cluster runs Kafka 4.x; on 3.x the broker still describes the key and the test is skipped.
+func TestUpdateConfig_SkipsUnknownKeys(t *testing.T) {
+	if len(dataTesting) == 0 {
+		t.Skip("KAFKA_CONFIG not set, skipping integration test")
+	}
+
+	ctx := context.Background()
+	client, err := kafka.NewAdminClient(ctx, dataTesting, nil)
+	require.NoError(t, err, "failed to create admin client")
+
+	const (
+		topicName  = "test-update-config-unknown-keys"
+		removedKey = "message.format.version"
+	)
+
+	err = Create(ctx, client, &Topic{Name: topicName, Partitions: 1, ReplicationFactor: 1})
+	require.NoError(t, err, "failed to create test topic")
+	t.Cleanup(func() { _ = Delete(ctx, client, topicName) })
+
+	// KRaft metadata propagation can delay topic visibility after creation.
+	var original *Topic
+	require.Eventually(t, func() bool {
+		original, err = Get(ctx, client, topicName)
+		return err == nil
+	}, 10*time.Second, 200*time.Millisecond, "topic not visible after creation")
+	if _, ok := original.Config[removedKey]; ok {
+		t.Skipf("broker still describes %s, it predates Kafka 4.0", removedKey)
+	}
+
+	newRetention, formatVersion := "172800000", "3.0-IV1"
+	desired := &Topic{
+		Name:              topicName,
+		ReplicationFactor: original.ReplicationFactor,
+		Partitions:        original.Partitions,
+		Config:            map[string]*string{configKeyRetentionMs: &newRetention, removedKey: &formatVersion},
+	}
+	require.NoError(t, Update(ctx, client, desired), "an unknown key must not make the update fail")
+
+	// Brokers apply config changes from the KRaft metadata log asynchronously.
+	var got *Topic
+	require.Eventually(t, func() bool {
+		got, err = Get(ctx, client, topicName)
+		return err == nil && got.Config[configKeyRetentionMs] != nil &&
+			*got.Config[configKeyRetentionMs] == newRetention
+	}, 10*time.Second, 200*time.Millisecond, "retention.ms not applied alongside the unknown key")
+
+	assert.Equal(t, []string{removedKey}, UnknownConfigs(desired.Config, got.Config))
+	assert.True(t, IsUpToDate(&v1alpha1.TopicParameters{
+		ReplicationFactor: int(got.ReplicationFactor),
+		Partitions:        int(got.Partitions),
+		Config:            desired.Config,
+	}, got), "the unknown key must not count as drift")
+}
+
 // TestCreate_AlreadyExistsRace verifies that Create succeeds when another
 // controller creates the topic between Get and CreateTopics (race condition).
 // The raw kadm.CreateTopics call simulates that external creation.
