@@ -19,8 +19,11 @@ package topic
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
+	"time"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/fake"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
@@ -32,6 +35,7 @@ import (
 
 	"github.com/crossplane-contrib/provider-kafka/apis/cluster/topic/v1alpha1"
 	common "github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
+	"github.com/crossplane-contrib/provider-kafka/internal/clients/kafka"
 	kafkatopic "github.com/crossplane-contrib/provider-kafka/internal/clients/kafka/topic"
 	ctrlcommon "github.com/crossplane-contrib/provider-kafka/internal/controller/common"
 )
@@ -267,4 +271,64 @@ func TestSetConfigIgnored(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestObserveConfigIgnored runs Observe against a live broker, so it covers the wiring between the
+// broker's DescribeConfigs response, the drift check and the ConfigIgnored condition.
+// It needs a Kafka 4.x broker (make test), which no longer describes message.format.version.
+func TestObserveConfigIgnored(t *testing.T) {
+	data := []byte(os.Getenv("KAFKA_CONFIG"))
+	if len(data) == 0 {
+		t.Skip("KAFKA_CONFIG not set, skipping integration test")
+	}
+
+	ctx := context.Background()
+	client, err := kafka.NewAdminClient(ctx, data, nil)
+	require.NoError(t, err, "failed to create admin client")
+
+	const (
+		topicName  = "test-observe-config-ignored"
+		removedKey = "message.format.version"
+	)
+	require.NoError(t, kafkatopic.Create(ctx, client, &kafkatopic.Topic{Name: topicName, Partitions: 1, ReplicationFactor: 1}))
+	t.Cleanup(func() { _ = kafkatopic.Delete(ctx, client, topicName) })
+
+	// KRaft metadata propagation can delay topic visibility after creation.
+	var observed *kafkatopic.Topic
+	require.Eventually(t, func() bool {
+		observed, err = kafkatopic.Get(ctx, client, topicName)
+		return err == nil
+	}, 10*time.Second, 200*time.Millisecond, "topic not visible after creation")
+	if _, ok := observed.Config[removedKey]; ok {
+		t.Skipf("broker still describes %s, it predates Kafka 4.0", removedKey)
+	}
+
+	formatVersion := "3.0-IV1"
+	cr := &v1alpha1.Topic{}
+	meta.SetExternalName(cr, topicName)
+	cr.Spec.ForProvider = common.TopicParameters{
+		ReplicationFactor: 1,
+		Partitions:        1,
+		Config:            map[string]*string{removedKey: &formatVersion},
+	}
+	e := NewExternal(client, nil)
+
+	// The first Observe populates status.atProvider; the second one reports drift.
+	_, err = e.Observe(ctx, cr)
+	require.NoError(t, err)
+	obs, err := e.Observe(ctx, cr)
+	require.NoError(t, err)
+
+	assert.True(t, obs.ResourceExists)
+	assert.True(t, obs.ResourceUpToDate, "a key the broker doesn't know must not count as drift")
+	c := cr.GetCondition(TypeConfigIgnored)
+	assert.Equal(t, corev1.ConditionTrue, c.Status)
+	assert.Equal(t, ReasonUnknownToBroker, c.Reason)
+	assert.Contains(t, c.Message, removedKey)
+
+	cr.Spec.ForProvider.Config = nil
+	_, err = e.Observe(ctx, cr)
+	require.NoError(t, err)
+	assert.Equal(t, corev1.ConditionFalse, cr.GetCondition(TypeConfigIgnored).Status,
+		"removing the key from the spec must clear the condition")
 }
