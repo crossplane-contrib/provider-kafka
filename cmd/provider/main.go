@@ -66,7 +66,7 @@ import (
 	"github.com/crossplane-contrib/provider-kafka/internal/version"
 )
 
-var cli struct {
+type flags struct {
 	Debug          bool `help:"Run with debug logging." short:"d"`
 	LeaderElection bool `help:"Use leader election for the controller manager." short:"l" default:"false" env:"LEADER_ELECTION"`
 
@@ -74,7 +74,8 @@ var cli struct {
 	PollInterval            time.Duration `help:"How often individual resources will be checked for drift from the desired state" default:"1m"`
 	PollStateMetricInterval time.Duration `help:"State metric recording interval" default:"5s"`
 
-	MaxReconcileRate         int    `help:"The global maximum rate per second at which resources may checked for drift from the desired state." default:"10"`
+	MaxReconcileRate         int    `help:"The global maximum number of reconciles per second across all controllers, with bursts of up to 10 times this rate." default:"10"`
+	MaxConcurrentReconciles  int    `help:"The maximum number of resources each controller reconciles at the same time." default:"10"`
 	EnableManagementPolicies bool   `help:"Enable support for Management Policies." default:"true" env:"ENABLE_MANAGEMENT_POLICIES"`
 	EnableChangeLogs         bool   `help:"Enable support for capturing change logs during reconciliation." default:"false" env:"ENABLE_CHANGE_LOGS"`
 	ChangelogsSocketPath     string `help:"Path for changelogs socket (if enabled)" default:"/var/run/changelogs/changelogs.sock" env:"CHANGELOGS_SOCKET_PATH"`
@@ -83,6 +84,21 @@ var cli struct {
 	ClientIdleTimeout       time.Duration `help:"How long a cached Kafka or Kafka Connect client may stay unused before it is closed." default:"10m" env:"CLIENT_IDLE_TIMEOUT"`
 	EnableSecretCache       bool          `help:"Enable caching of Secret objects. When true, Secrets are served from the informer cache instead of direct API calls. This reduces API server load but increases memory usage." default:"true" env:"ENABLE_SECRET_CACHE"`
 }
+
+// Validate is called by kong after parsing.
+func (f flags) Validate() error {
+	switch {
+	case f.MaxReconcileRate <= 0:
+		return fmt.Errorf("--max-reconcile-rate must be positive, got %d", f.MaxReconcileRate)
+	case f.MaxConcurrentReconciles <= 0:
+		return fmt.Errorf("--max-concurrent-reconciles must be positive, got %d", f.MaxConcurrentReconciles)
+	case f.ClientIdleTimeout <= 0:
+		return fmt.Errorf("--client-idle-timeout must be positive, got %s", f.ClientIdleTimeout)
+	}
+	return nil
+}
+
+var cli flags
 
 func main() {
 	ctx := kong.Parse(&cli, kong.Description("Crossplane Kafka Provider"))
@@ -102,10 +118,6 @@ func main() {
 		ctrl.SetLogger(zap.New(zap.WriteTo(io.Discard)))
 	}
 	ctx.Bind(log)
-
-	if cli.ClientIdleTimeout <= 0 {
-		ctx.Fatalf("--client-idle-timeout must be positive, got %s", cli.ClientIdleTimeout)
-	}
 
 	kafka.ClientIdleTimeout = cli.ClientIdleTimeout
 
@@ -155,7 +167,7 @@ func main() {
 
 	o := controller.Options{
 		Logger:                  log,
-		MaxConcurrentReconciles: cli.MaxReconcileRate,
+		MaxConcurrentReconciles: cli.MaxConcurrentReconciles,
 		PollInterval:            cli.PollInterval,
 		GlobalRateLimiter:       ratelimiter.NewGlobal(cli.MaxReconcileRate),
 		Features:                &feature.Flags{},
