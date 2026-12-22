@@ -1,0 +1,68 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: topic
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              spec:
+                forProvider:
+                  replicationFactor: 1
+                  partitions: 1
+                  config:
+                    retention.ms: "172800000"
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  partitions: 1
+                  config:
+                    retention.ms: "172800000"
+    - name: change-partitions-and-config
+      try:
+        - patch:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              spec:
+                forProvider:
+                  partitions: 2
+                  config:
+                    retention.ms: "86400000"
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              status:
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  partitions: 2
+                  config:
+                    retention.ms: "86400000"
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              name: e2e-topic

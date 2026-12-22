@@ -1,0 +1,58 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: acl
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl
+              spec:
+                forProvider:
+                  resourceName: e2e-acl
+                  resourceType: Topic
+                  resourcePrincipal: User:e2e-acl
+                  resourceHost: "*"
+                  resourceOperation: Read
+                  resourcePermissionType: Allow
+                  resourcePatternTypeFilter: Literal
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  resourceName: e2e-acl
+                  resourcePermissionType: Allow
+    # The status only repeats the spec, so ask Kafka.
+    - name: check-kafka
+      try:
+        - script:
+            content: ../../kafka.sh acls --list --topic e2e-acl
+            check:
+              ($error): ~
+              (contains($stdout, 'principal=User:e2e-acl, host=*, operation=READ, permissionType=ALLOW')): true
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              name: e2e-acl
+        - script:
+            content: ../../kafka.sh acls --list --topic e2e-acl
+            check:
+              ($error): ~
+              (contains($stdout, 'User:e2e-acl')): false
