@@ -71,10 +71,8 @@ spec:
                   resourceOperation:
                     description: |-
                       ResourceOperation is the Operation that is being allowed or denied.
-                      Valid values are Unknown, Any, All, Read, Write, Create, Delete, Alter, Describe, ClusterAction, DescribeConfigs, AlterConfigs, IdempotentWrite.
+                      Valid values are All, Read, Write, Create, Delete, Alter, Describe, ClusterAction, DescribeConfigs, AlterConfigs, IdempotentWrite.
                     enum:
-                    - Unknown
-                    - Any
                     - All
                     - Read
                     - Write
@@ -89,21 +87,17 @@ spec:
                     type: string
                   resourcePatternTypeFilter:
                     description: |-
-                      ResourcePatternTypeFilter is the pattern filter.
-                      Valid values are Prefixed, Any, Match, Literal.
+                      ResourcePatternTypeFilter is the pattern type of the resource name.
+                      Valid values are Prefixed, Literal.
                     enum:
                     - Prefixed
-                    - Any
-                    - Match
                     - Literal
                     type: string
                   resourcePermissionType:
                     description: |-
                       ResourcePermissionType is the Type of permission.
-                      Valid values are Unknown, Any, Allow, Deny.
+                      Valid values are Allow, Deny.
                     enum:
-                    - Unknown
-                    - Any
                     - Allow
                     - Deny
                     type: string
@@ -114,10 +108,8 @@ spec:
                   resourceType:
                     description: |-
                       ResourceType is the type of resource.
-                      Valid values are Unknown, Any, Topic, Group, Cluster, TransactionalID
+                      Valid values are Topic, Group, Cluster, TransactionalID
                     enum:
-                    - Unknown
-                    - Any
                     - Topic
                     - Group
                     - Cluster
