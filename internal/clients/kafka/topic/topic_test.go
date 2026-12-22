@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 
 	clustertopic "github.com/crossplane-contrib/provider-kafka/apis/cluster/topic/v1alpha1"
 	"github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
@@ -178,6 +180,45 @@ func TestGet(t *testing.T) {
 // TestGetAtProviderFields verifies that Get() returns all fields needed for
 // status.atProvider population, including topic config entries.
 // Uses the Strimzi-managed "pre-existing" topic (cluster/local/kafka-cluster.yaml).
+// fakeTopicReader returns err as the metadata error of every topic.
+type fakeTopicReader struct{ err error }
+
+func (f fakeTopicReader) ListTopics(_ context.Context, topics ...string) (kadm.TopicDetails, error) {
+	td := kadm.TopicDetails{}
+	for _, name := range topics {
+		td[name] = kadm.TopicDetail{Topic: name, Err: f.err}
+	}
+	return td, nil
+}
+
+func (fakeTopicReader) DescribeTopicConfigs(context.Context, ...string) (kadm.ResourceConfigs, error) {
+	return nil, nil
+}
+
+// TestGetMetadataErrors checks that only errors proving the topic is absent report it as missing.
+// Observe removes the finalizer of a deleted Topic on that error, which would orphan a topic that still exists.
+func TestGetMetadataErrors(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		err     error
+		missing bool
+	}{
+		"UnknownTopic":        {err: kerr.UnknownTopicOrPartition, missing: true},
+		"InvalidName":         {err: kerr.InvalidTopicException, missing: true},
+		"AuthorizationFailed": {err: kerr.TopicAuthorizationFailed},
+		"LeaderNotAvailable":  {err: kerr.LeaderNotAvailable},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := Get(context.Background(), fakeTopicReader{err: tc.err}, "orders")
+			assert.Nil(t, got)
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.missing, strings.HasPrefix(err.Error(), ErrTopicDoesNotExist))
+		})
+	}
+}
+
 func TestGetAtProviderFields(t *testing.T) {
 	if len(dataTesting) == 0 {
 		t.Skip("KAFKA_CONFIG not set, skipping integration test")
@@ -709,6 +750,13 @@ func TestUpdatePartitions_DecreasePartitionsFails(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrCannotDecreasePartitions)
 	assert.Contains(t, err.Error(), "from 5 to 3")
+}
+
+func TestUpdateReplicationFactorFails(t *testing.T) {
+	t.Parallel()
+
+	err := UpdateReplicationFactor(&Topic{ReplicationFactor: 2}, &Topic{ReplicationFactor: 3})
+	require.ErrorContains(t, err, "from 3 to 2")
 }
 
 func TestToObservation(t *testing.T) {
