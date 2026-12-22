@@ -34,6 +34,7 @@ const (
 	errCannotDeleteTopic          = "cannot delete topic"
 	errCannotGetTopic             = "cannot get topic"
 	errCannotUpdateTopicConfigs   = "cannot update topic configs"
+	errErrorInTopicMetadata       = "error in topic metadata"
 
 	// ErrTopicDoesNotExist indicates that the topic of a given name doesn't exist in the external Kafka cluster
 	ErrTopicDoesNotExist = "topic does not exist"
@@ -42,15 +43,25 @@ const (
 // ErrCannotDecreasePartitions indicates that reducing partition count is not supported by Kafka.
 var ErrCannotDecreasePartitions = errors.New("cannot decrease topic partitions")
 
+// topicReader is the subset of kadm.Client methods Get uses.
+type topicReader interface {
+	ListTopics(ctx context.Context, topics ...string) (kadm.TopicDetails, error)
+	DescribeTopicConfigs(ctx context.Context, topics ...string) (kadm.ResourceConfigs, error)
+}
+
 // Get gets the topic from Kafka side and returns a Topic object.
-func Get(ctx context.Context, client *kadm.Client, name string) (*Topic, error) {
+func Get(ctx context.Context, client topicReader, name string) (*Topic, error) {
 	td, err := client.ListTopics(ctx, name)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", errCannotListTopics, err)
 	}
 	t := td[name]
-	if t.Err != nil {
+	// Kafka answers an invalid name with InvalidTopicException, and no topic can have one.
+	if errors.Is(t.Err, kerr.UnknownTopicOrPartition) || errors.Is(t.Err, kerr.InvalidTopicException) {
 		return nil, fmt.Errorf("%s: %w", ErrTopicDoesNotExist, t.Err)
+	}
+	if t.Err != nil {
+		return nil, fmt.Errorf("%s: %w", errErrorInTopicMetadata, t.Err)
 	}
 
 	tc, err := client.DescribeTopicConfigs(ctx, name)
