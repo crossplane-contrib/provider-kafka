@@ -89,6 +89,12 @@ func TestCreate(t *testing.T) {
 				if err := Create(tt.args.ctx, tt.args.client, tt.args.topic); (err != nil) != tt.wantErr {
 					t.Errorf("Create() error = %v, wantErr %v", err, tt.wantErr)
 				}
+				// The controller acknowledges a create before the broker serves the topic's metadata,
+				// so wait for it here: the tests below read these topics straight away.
+				require.Eventually(t, func() bool {
+					_, err := Get(tt.args.ctx, tt.args.client, tt.args.topic.Name)
+					return err == nil
+				}, 10*time.Second, 50*time.Millisecond, "topic %s never became visible", tt.args.topic.Name)
 			})
 		}
 	}
