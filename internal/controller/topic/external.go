@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
@@ -83,7 +84,7 @@ func (e *External) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 	// AddFinalizer and re-populates status there.
 	statusPopulated := cr.GetTopicObservation().ID != ""
 
-	*cr.GetTopicObservation() = tpc.ToObservation()
+	setObservation(cr, tpc)
 	cr.SetConditions(xpv2.Available())
 
 	return managed.ExternalObservation{
@@ -92,8 +93,49 @@ func (e *External) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 	}, nil
 }
 
+// setObservation copies the observed topic to the status, which also holds the managed config keys.
+// It drops the keys that are neither in the spec nor overridden in Kafka anymore,
+// and all of them when the status describes another topic, such as one deleted and recreated outside Crossplane.
+func setObservation(cr Resource, observed *kafkatopic.Topic) {
+	obs := cr.GetTopicObservation()
+	config := cr.GetTopicParameters().Config
+
+	var keys []string
+	if obs.ID == observed.ID {
+		for _, key := range obs.ManagedConfigKeys {
+			if _, ok := config[key]; ok || slices.Contains(observed.Overrides, key) {
+				keys = append(keys, key)
+			}
+		}
+	}
+	*obs = observed.ToObservation()
+	obs.ManagedConfigKeys = keys
+}
+
+// manageSpecConfigKeys records that the provider applied the config keys in the spec.
+// Only Update calls it, so a resource that may only observe never takes over a key.
+func manageSpecConfigKeys(cr Resource) {
+	obs := cr.GetTopicObservation()
+	for key := range cr.GetTopicParameters().Config {
+		if !slices.Contains(obs.ManagedConfigKeys, key) {
+			obs.ManagedConfigKeys = append(obs.ManagedConfigKeys, key)
+		}
+	}
+	slices.Sort(obs.ManagedConfigKeys)
+}
+
+// isResourceUpToDate also returns false when a key in the spec is not managed yet,
+// so that Update runs and records it.
 func isResourceUpToDate(cr Resource, statusPopulated bool, observed *kafkatopic.Topic) bool {
-	return statusPopulated && kafkatopic.IsUpToDate(cr.GetTopicParameters(), observed)
+	params := cr.GetTopicParameters()
+	managedKeys := cr.GetTopicObservation().ManagedConfigKeys
+	for key := range params.Config {
+		if !slices.Contains(managedKeys, key) {
+			return false
+		}
+	}
+	return statusPopulated && kafkatopic.IsUpToDate(params, observed) &&
+		len(kafkatopic.RemovedConfigKeys(params.Config, managedKeys, observed)) == 0
 }
 
 // Create creates the topic.
@@ -114,7 +156,8 @@ func (e *External) Update(ctx context.Context, mg resource.Managed) (managed.Ext
 
 	name := meta.GetExternalName(cr)
 
-	if err := kafkatopic.Update(ctx, e.kafkaClient, kafkatopic.Generate(name, cr.GetTopicParameters())); err != nil {
+	desired := kafkatopic.Generate(name, cr.GetTopicParameters())
+	if err := kafkatopic.Update(ctx, e.kafkaClient, desired, cr.GetTopicObservation().ManagedConfigKeys); err != nil {
 		return managed.ExternalUpdate{}, err
 	}
 
@@ -124,9 +167,10 @@ func (e *External) Update(ctx context.Context, mg resource.Managed) (managed.Ext
 			return managed.ExternalUpdate{}, fmt.Errorf(common.ErrGetTopic+": %w", err)
 		}
 
-		*cr.GetTopicObservation() = tpc.ToObservation()
+		setObservation(cr, tpc)
 		cr.SetConditions(xpv2.Available())
 	}
+	manageSpecConfigKeys(cr)
 
 	return managed.ExternalUpdate{}, nil
 }
