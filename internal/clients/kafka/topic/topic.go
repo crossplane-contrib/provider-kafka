@@ -136,7 +136,7 @@ func Update(ctx context.Context, client *kadm.Client, desired *Topic) error {
 	}
 
 	if desired.ReplicationFactor != existing.ReplicationFactor {
-		return UpdateReplicationFactor()
+		return UpdateReplicationFactor(desired, existing)
 	}
 
 	if desired.Config != nil {
@@ -166,9 +166,11 @@ func updatePartitions(ctx context.Context, client *kadm.Client, desired *Topic, 
 	return nil
 }
 
-// UpdateReplicationFactor is not supported in Kafka. A user is given an error message
-func UpdateReplicationFactor() error {
-	return errors.New("updating replication factor is not supported")
+// UpdateReplicationFactor always fails: Kafka can only change the replication factor
+// by reassigning every partition to an explicit list of brokers.
+func UpdateReplicationFactor(desired *Topic, existing *Topic) error {
+	return fmt.Errorf("cannot change replication factor from %d to %d: not supported, set the spec to match Kafka "+
+		"(other changes to this topic are not applied until then)", existing.ReplicationFactor, desired.ReplicationFactor)
 }
 
 // updateConfigs updates topic config keys that differ, batching all changes into a single Kafka call.
