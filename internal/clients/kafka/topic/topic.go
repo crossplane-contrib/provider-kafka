@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
 )
@@ -20,6 +22,8 @@ type Topic struct {
 	Partitions        int32
 	ID                string
 	Config            map[string]*string
+	// Overrides are the keys in Config set on the topic itself, as opposed to inherited from the broker.
+	Overrides []string
 }
 
 const (
@@ -84,11 +88,19 @@ func Get(ctx context.Context, client topicReader, name string) (*Topic, error) {
 	if rc.Err != nil {
 		return nil, fmt.Errorf(errErrorInTopicDescribeResult+": %w", rc.Err)
 	}
-	ts.Config = make(map[string]*string, len(rc.Configs))
-	for _, value := range rc.Configs {
-		ts.Config[value.Key] = value.Value
-	}
+	ts.setConfigs(rc.Configs)
 	return &ts, nil
+}
+
+// setConfigs fills Config and Overrides from a describe result.
+func (t *Topic) setConfigs(configs []kadm.Config) {
+	t.Config = make(map[string]*string, len(configs))
+	for _, c := range configs {
+		t.Config[c.Key] = c.Value
+		if c.Source == kmsg.ConfigSourceDynamicTopicConfig {
+			t.Overrides = append(t.Overrides, c.Key)
+		}
+	}
 }
 
 // Create creates the topic from Kafka side. If the topic already exists, it
@@ -132,8 +144,10 @@ func Delete(ctx context.Context, client *kadm.Client, name string) error {
 	return nil
 }
 
-// Update determines if a Topic Partition or a Topic Admin Config update needs to be called and routes properly
-func Update(ctx context.Context, client *kadm.Client, desired *Topic) error {
+// Update applies the partition count and the config of desired. It returns nil only when both are applied,
+// because the caller then records the config keys as managed.
+// Keys in managedKeys that desired no longer sets go back to the broker default.
+func Update(ctx context.Context, client *kadm.Client, desired *Topic, managedKeys []string) error {
 	existing, err := Get(ctx, client, desired.Name)
 	if err != nil {
 		return fmt.Errorf("%s: %w", errCannotGetTopic, err)
@@ -143,18 +157,16 @@ func Update(ctx context.Context, client *kadm.Client, desired *Topic) error {
 	}
 
 	if desired.Partitions != existing.Partitions {
-		return updatePartitions(ctx, client, desired, existing)
+		if err := updatePartitions(ctx, client, desired, existing); err != nil {
+			return err
+		}
 	}
 
 	if desired.ReplicationFactor != existing.ReplicationFactor {
 		return UpdateReplicationFactor(desired, existing)
 	}
 
-	if desired.Config != nil {
-		return updateConfigs(ctx, client, desired, existing)
-	}
-
-	return nil
+	return updateConfigs(ctx, client, desired, existing, managedKeys)
 }
 
 // updatePartitions updates a topic Partition count in Kafka, reusing the already-fetched existing topic.
@@ -185,7 +197,7 @@ func UpdateReplicationFactor(desired *Topic, existing *Topic) error {
 }
 
 // updateConfigs updates topic config keys that differ, batching all changes into a single Kafka call.
-func updateConfigs(ctx context.Context, client *kadm.Client, desired *Topic, existing *Topic) error {
+func updateConfigs(ctx context.Context, client *kadm.Client, desired, existing *Topic, managedKeys []string) error {
 	var changes []kadm.AlterConfig
 	for key, value := range desired.Config {
 		if stringValue(value) != stringValue(existing.Config[key]) {
@@ -195,6 +207,9 @@ func updateConfigs(ctx context.Context, client *kadm.Client, desired *Topic, exi
 				Value: value,
 			})
 		}
+	}
+	for _, key := range RemovedConfigKeys(desired.Config, managedKeys, existing) {
+		changes = append(changes, kadm.AlterConfig{Op: kadm.DeleteConfig, Name: key})
 	}
 	if len(changes) == 0 {
 		return nil
@@ -207,6 +222,17 @@ func updateConfigs(ctx context.Context, client *kadm.Client, desired *Topic, exi
 		return fmt.Errorf("%s: %w", errCannotUpdateTopicConfigs, r[0].Err)
 	}
 	return nil
+}
+
+// RemovedConfigKeys returns the managedKeys that config no longer has and the observed topic still overrides.
+func RemovedConfigKeys(config map[string]*string, managedKeys []string, observed *Topic) []string {
+	var removed []string
+	for _, key := range managedKeys {
+		if _, ok := config[key]; !ok && slices.Contains(observed.Overrides, key) {
+			removed = append(removed, key)
+		}
+	}
+	return removed
 }
 
 // Generate is used to convert Crossplane TopicParameters to Kafka's Topic.

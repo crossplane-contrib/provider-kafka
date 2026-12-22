@@ -10,6 +10,10 @@ type TopicObservation struct {
 	// Config is the observed topic configuration from Kafka.
 	// +optional
 	Config map[string]*string `json:"config,omitempty"`
+	// ManagedConfigKeys are the config keys the provider applied from the spec.
+	// A key removed from the spec stays here until Kafka no longer overrides it.
+	// +optional
+	ManagedConfigKeys []string `json:"managedConfigKeys,omitempty"`
 }
 
 // TopicParameters are the configurable fields of a Topic.
@@ -21,6 +25,8 @@ type TopicParameters struct {
 	// +kubebuilder:validation:Minimum:=1
 	Partitions int `json:"partitions"`
 	// Config is an optional map of string key/ value pairs.
+	// Removing a key resets it to the broker default. Keys never set here are left alone.
+	// Lowering retention.ms or retention.bytes, or removing them when the broker default is lower, deletes data.
 	// +optional
 	Config map[string]*string `json:"config,omitempty"`
 }

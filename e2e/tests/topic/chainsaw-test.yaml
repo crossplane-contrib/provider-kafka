@@ -59,6 +59,49 @@ spec:
                   partitions: 2
                   config:
                     retention.ms: "86400000"
+    # max.message.bytes is set behind the provider's back, so it must survive.
+    - name: remove-config-key
+      try:
+        - script:
+            content: >-
+              ../../kafka.sh configs --alter --entity-type topics --entity-name e2e-topic
+              --add-config max.message.bytes=2000000
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              status:
+                atProvider:
+                  config:
+                    max.message.bytes: "2000000"
+                  managedConfigKeys:
+                    - retention.ms
+        - patch:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              spec:
+                forProvider:
+                  config:
+                    retention.ms: null
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              status:
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  config:
+                    max.message.bytes: "2000000"
+                    # Kafka's default
+                    retention.ms: "604800000"
+                  (managedConfigKeys == null): true
     - name: delete
       try:
         - delete:

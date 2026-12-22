@@ -185,6 +185,12 @@ spec:
 The provider will observe the topic and populate `status.atProvider` with the
 actual state without making any changes to the Kafka cluster.
 
+> **Note**: Config values already set on the topic but missing from
+> `spec.forProvider.config` are left alone, even after you allow updates, and the
+> Topic still reports as up to date. You can see them in `status.atProvider.config`.
+> To manage one, add it to the spec. If you remove it from the spec later, it goes
+> back to the broker default, not to the value it had before the import.
+
 To import an existing SCRAM user, provide the known password via `passwordSecretRef`
 so the controller can populate the output Secret without resetting credentials:
 
