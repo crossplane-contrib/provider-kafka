@@ -4,7 +4,7 @@ Crossplane provider for managing Apache Kafka resources (topics, ACLs) as Kubern
 
 ## Module
 
-`github.com/crossplane-contrib/provider-kafka` — Go 1.26+
+`github.com/crossplane-contrib/provider-kafka` — Go 1.27+
 
 ## Project Structure
 

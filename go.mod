@@ -4,7 +4,6 @@ go 1.27.5
 
 tool (
 	github.com/crossplane/crossplane-tools/cmd/angryjet
-	golang.org/x/tools/cmd/goimports
 	sigs.k8s.io/controller-tools/cmd/controller-gen
 )
 
@@ -105,7 +104,6 @@ require (
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb // indirect
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
