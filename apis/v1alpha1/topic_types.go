@@ -26,6 +26,7 @@ type TopicParameters struct {
 	Partitions int `json:"partitions"`
 	// Config is an optional map of string key/ value pairs.
 	// Removing a key resets it to the broker default. Keys never set here are left alone.
+	// Lowering retention.ms or retention.bytes, or removing them when the broker default is lower, deletes data.
 	// +optional
 	Config map[string]*string `json:"config,omitempty"`
 }
