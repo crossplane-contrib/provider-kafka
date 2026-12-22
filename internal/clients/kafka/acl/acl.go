@@ -86,14 +86,7 @@ func List(ctx context.Context, cl adminClient, accessControlList *AccessControlL
 		return nil, nil
 	}
 
-	acl := AccessControlList{}
-	acl.ResourceType = accessControlList.ResourceType
-	acl.ResourcePrincipal = accessControlList.ResourcePrincipal
-	acl.ResourceHost = accessControlList.ResourceHost
-	acl.ResourceOperation = accessControlList.ResourceOperation
-	acl.ResourcePermissionType = accessControlList.ResourcePermissionType
-	acl.ResourcePatternTypeFilter = accessControlList.ResourcePatternTypeFilter
-
+	acl := *accessControlList
 	return &acl, nil
 }
 

@@ -483,6 +483,9 @@ func TestList(t *testing.T) {
 	}
 
 	// Verify all fields that feed into status.atProvider
+	if got.ResourceName != testACL.ResourceName {
+		t.Errorf("ResourceName = %q, want %q", got.ResourceName, testACL.ResourceName)
+	}
 	if got.ResourceType != testACL.ResourceType {
 		t.Errorf("ResourceType = %q, want %q", got.ResourceType, testACL.ResourceType)
 	}
@@ -533,6 +536,18 @@ func TestListBrokerError(t *testing.T) {
 	got, err := List(context.Background(), cl, &baseACL)
 	require.Error(t, err)
 	assert.Nil(t, got)
+}
+
+func TestListReturnsAllFields(t *testing.T) {
+	t.Parallel()
+	cl := &fakeACLAdmin{
+		describeResults: kadm.DescribeACLsResults{
+			{Described: kadm.DescribedACLs{{Principal: baseACL.ResourcePrincipal}}},
+		},
+	}
+	got, err := List(context.Background(), cl, &baseACL)
+	require.NoError(t, err)
+	assert.Equal(t, &baseACL, got)
 }
 
 func TestListNotFound(t *testing.T) {
