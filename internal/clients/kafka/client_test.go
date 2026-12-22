@@ -782,12 +782,18 @@ func TestConfigureTLSAdvanced_CurvePreferences_AllValid(t *testing.T) {
 	t.Parallel()
 	tc := &tls.Config{}
 	tlsConfig := &TLS{
-		CurvePreferences: []string{"P256", "P384", "P521", "X25519"},
+		CurvePreferences: []string{
+			"P256", "P384", "P521", "X25519",
+			"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024",
+		},
 	}
 
 	err := configureTLSAdvanced(tlsConfig, tc)
 	require.NoError(t, err, "expected no error for all valid curves")
-	require.Len(t, tc.CurvePreferences, 4, "expected 4 curves to be configured")
+	assert.Equal(t, []tls.CurveID{
+		tls.CurveP256, tls.CurveP384, tls.CurveP521, tls.X25519,
+		tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
+	}, tc.CurvePreferences)
 }
 
 // TestConfigureTLSAdvanced_CurvePreferences_Invalid tests invalid curve
