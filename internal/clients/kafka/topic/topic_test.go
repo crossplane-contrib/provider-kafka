@@ -752,6 +752,13 @@ func TestUpdatePartitions_DecreasePartitionsFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "from 5 to 3")
 }
 
+func TestUpdateReplicationFactorFails(t *testing.T) {
+	t.Parallel()
+
+	err := UpdateReplicationFactor(&Topic{ReplicationFactor: 2}, &Topic{ReplicationFactor: 3})
+	require.ErrorContains(t, err, "from 3 to 2")
+}
+
 func TestToObservation(t *testing.T) {
 	t.Parallel()
 
