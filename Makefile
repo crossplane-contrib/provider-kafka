@@ -249,4 +249,25 @@ integration-tests.done: $(KIND) $(KUBECTL)
 	@$(INFO) Deleting kind cluster
 	@$(KIND) delete cluster --name=$(KIND_CLUSTER_NAME)
 
-.PHONY: dev kind-setup kind-kafka-setup review sbom test xpkg.extensions xpkg.append
+# "make e2e" comes from the build submodule and runs e2e.init and e2e.run.
+# It has to be phony, or the e2e folder makes it look up to date and nothing runs.
+e2e.init: e2e.setup
+e2e.run: e2e.chainsaw
+
+# Strimzi's user operator removes the ACLs and SCRAM users it didn't create, so it is stopped before the tests.
+e2e.setup: DRC_FILE = e2e/runtimeconfig.yaml
+e2e.setup: local-deploy
+	@# Resume Strimzi if a previous run paused it, or its resources never become ready.
+	@$(KUBECTL) annotate kafkas.kafka.strimzi.io,kafkatopics.kafka.strimzi.io --all -n kafka-cluster \
+		strimzi.io/pause-reconciliation- >/dev/null 2>&1 || true
+	@$(MAKE) -s kind-kafka-setup
+	@$(KUBECTL) annotate kafkas.kafka.strimzi.io dev -n kafka-cluster strimzi.io/pause-reconciliation=true --overwrite
+	@$(KUBECTL) scale deployment dev-entity-operator -n kafka-cluster --replicas=0
+	@$(KUBECTL) apply -f e2e/setup.yaml
+
+e2e.chainsaw: $(CHAINSAW) $(KUBECTL)
+	@$(INFO) running end-to-end tests
+	@KUBECTL=$(KUBECTL) $(CHAINSAW) test e2e/tests --config e2e/chainsaw.yaml || $(FAIL)
+	@$(OK) running end-to-end tests
+
+.PHONY: e2e e2e.setup e2e.chainsaw dev kind-setup kind-kafka-setup review sbom test xpkg.extensions xpkg.append

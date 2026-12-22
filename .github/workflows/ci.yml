@@ -188,5 +188,5 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build locally
-        run: make local-deploy
+      - name: Build, Deploy and Run End-to-End Tests
+        run: make e2e
