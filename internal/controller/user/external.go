@@ -27,6 +27,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	corev1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -206,11 +207,16 @@ func (e *External) resolvePassword(ctx context.Context, cr Resource) (string, er
 	// Branch 2: reuse password from existing output Secret
 	if ref := cr.GetConnectionSecret(); ref != nil {
 		s := &corev1.Secret{}
-		if err := e.kube.Get(ctx, *ref, s); err == nil {
-			if pw, ok := s.Data[PasswordSecretKey]; ok && len(pw) > 0 {
-				return string(pw), nil
-			}
+		// Any error other than NotFound (timeout, permissions): return it, so nothing is sent to Kafka
+		// and the reconcile retries. Generating a password here would replace the one in Kafka.
+		if err := e.kube.Get(ctx, *ref, s); err != nil && !kerrors.IsNotFound(err) {
+			return "", fmt.Errorf("%s: %w", ErrGetConnectionSecret, err)
 		}
+		// The Secret has a password: reuse it.
+		if pw := s.Data[PasswordSecretKey]; len(pw) > 0 {
+			return string(pw), nil
+		}
+		// Secret not found (s is empty), or its password is missing or empty: fall through to branch 3.
 	}
 
 	// Branch 3: auto-generate

@@ -328,6 +328,25 @@ func TestUpdateDeletesRemovedMechanisms(t *testing.T) {
 	}
 }
 
+// TestConnectionSecretReadErrorKeepsPassword checks that a failed read of the connection Secret
+// stops the reconcile. The Secret may still hold the password, so generating one would replace it in Kafka.
+func TestConnectionSecretReadErrorKeepsPassword(t *testing.T) {
+	t.Parallel()
+
+	errBoom := errors.New("boom")
+	cl := &fakeScramClient{}
+	e := &External{kafkaClient: cl, kube: &test.MockClient{MockGet: test.NewMockGetFn(errBoom)}}
+	cr := userWithWriteRef("out-secret", "default")
+
+	_, err := e.Update(context.Background(), cr)
+	require.ErrorIs(t, err, errBoom)
+
+	_, err = e.Create(context.Background(), cr)
+	require.ErrorIs(t, err, errBoom)
+
+	assert.Empty(t, cl.upserts)
+}
+
 // mechNames flattens whichever of the two alteration slices is non-nil into
 // mechanism names.
 func mechNames(upserts []kadm.UpsertSCRAM, deletes []kadm.DeleteSCRAM) []string {

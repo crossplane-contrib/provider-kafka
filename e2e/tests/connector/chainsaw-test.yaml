@@ -1,0 +1,68 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: connector
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: kafka.m.crossplane.io/v1alpha1
+              kind: Connector
+              metadata:
+                name: e2e-connector
+              spec:
+                forProvider:
+                  class: org.apache.kafka.connect.mirror.MirrorHeartbeatConnector
+                  tasksMax: 1
+                  config:
+                    source.cluster.alias: source
+                    target.cluster.alias: target
+                    target.cluster.bootstrap.servers: dev-kafka-plain-bootstrap:9092
+                    target.cluster.security.protocol: SASL_PLAINTEXT
+                    target.cluster.sasl.mechanism: SCRAM-SHA-512
+                    target.cluster.sasl.jaas.config: >-
+                      org.apache.kafka.common.security.scram.ScramLoginModule required
+                      username="user" password="${strimzisecrets:kafka-cluster/user:password}";
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: kafka.m.crossplane.io/v1alpha1
+              kind: Connector
+              metadata:
+                name: e2e-connector
+              status:
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  state: RUNNING
+    - name: pause
+      try:
+        - patch:
+            resource:
+              apiVersion: kafka.m.crossplane.io/v1alpha1
+              kind: Connector
+              metadata:
+                name: e2e-connector
+              spec:
+                forProvider:
+                  state: paused
+        - assert:
+            resource:
+              apiVersion: kafka.m.crossplane.io/v1alpha1
+              kind: Connector
+              metadata:
+                name: e2e-connector
+              status:
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  state: PAUSED
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: kafka.m.crossplane.io/v1alpha1
+              kind: Connector
+              name: e2e-connector
