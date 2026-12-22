@@ -500,6 +500,11 @@ func configureCurvePreferences(t *TLS, tc *tls.Config) error {
 			}
 			curves = append(curves, curve)
 		}
+		// TLS 1.2 cannot negotiate the hybrids, so without a classical curve every handshake would fail.
+		isClassical := func(name string) bool { return !strings.Contains(name, "MLKEM") }
+		if tc.MaxVersion == tls.VersionTLS12 && !slices.ContainsFunc(t.CurvePreferences, isClassical) {
+			return errors.New(errHybridCurvesTLS12)
+		}
 		tc.CurvePreferences = curves
 	}
 	return nil

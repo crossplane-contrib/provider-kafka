@@ -40,6 +40,7 @@ The `tls` block also accepts these optional fields:
   `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`. Leave it unset to use Go's defaults, which include the hybrids.
   When set, only the listed values are offered, in Go's own order. The hybrids need TLS 1.3,
   so also list a classical curve if some brokers use TLS 1.2 or don't support them.
+  Listing only hybrids is rejected when `maxVersion` is `TLS12`.
 - `serverName`: overrides the hostname used for certificate verification (SNI).
 - `dialTimeoutSeconds`: connection timeout, default `10`.
 - `clientSessionCacheCapacity`: size of the TLS session cache; `0` (default) disables it.

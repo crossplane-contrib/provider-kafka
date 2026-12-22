@@ -808,6 +808,25 @@ func TestConfigureTLSAdvanced_CurvePreferences_Invalid(t *testing.T) {
 	require.ErrorContains(t, err, "InvalidCurve")
 }
 
+// TestConfigureTLSAdvanced_CurvePreferences_HybridsNeedTLS13 checks that hybrids alone are rejected
+// when maxVersion rules out TLS 1.3, because no handshake could succeed.
+func TestConfigureTLSAdvanced_CurvePreferences_HybridsNeedTLS13(t *testing.T) {
+	t.Parallel()
+	hybrids := []string{"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"}
+
+	err := configureTLSAdvanced(&TLS{MaxVersion: tlsVersion12, CurvePreferences: hybrids}, &tls.Config{})
+	require.ErrorContains(t, err, errHybridCurvesTLS12)
+
+	for name, cfg := range map[string]*TLS{
+		"WithClassicalCurve": {MaxVersion: tlsVersion12, CurvePreferences: append([]string{"X25519"}, hybrids...)},
+		"MaxTLS13":           {MaxVersion: tlsVersion13, CurvePreferences: hybrids},
+		"NoMaxVersion":       {CurvePreferences: hybrids},
+		"NoCurves":           {MaxVersion: tlsVersion12},
+	} {
+		require.NoError(t, configureTLSAdvanced(cfg, &tls.Config{}), name)
+	}
+}
+
 // TestConfigureTLSAdvanced_CurvePreferences_EmptyList tests empty curve list is no-op
 func TestConfigureTLSAdvanced_CurvePreferences_EmptyList(t *testing.T) {
 	t.Parallel()

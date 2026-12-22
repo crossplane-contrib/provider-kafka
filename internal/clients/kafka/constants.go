@@ -44,6 +44,7 @@ const (
 	errInvalidCipherSuite             = "invalid cipher suite"
 	errInvalidCipherSuiteTLS13        = "cipherSuites cannot be configured in TLS13"
 	errInvalidClientSessionCache      = "invalid client session cache capacity: must be >= 0"
+	errHybridCurvesTLS12              = "curvePreferences needs P256, P384, P521 or X25519 when maxVersion is TLS12: post-quantum hybrids need TLS 1.3"
 	errInvalidCurve                   = "invalid curve preference"
 	errInvalidDialTimeout             = "invalid dial timeout: must be >= 0"
 	errInvalidTLSVersion              = "invalid TLS version"
