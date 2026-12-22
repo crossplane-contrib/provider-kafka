@@ -782,12 +782,18 @@ func TestConfigureTLSAdvanced_CurvePreferences_AllValid(t *testing.T) {
 	t.Parallel()
 	tc := &tls.Config{}
 	tlsConfig := &TLS{
-		CurvePreferences: []string{"P256", "P384", "P521", "X25519"},
+		CurvePreferences: []string{
+			"P256", "P384", "P521", "X25519",
+			"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024",
+		},
 	}
 
 	err := configureTLSAdvanced(tlsConfig, tc)
 	require.NoError(t, err, "expected no error for all valid curves")
-	require.Len(t, tc.CurvePreferences, 4, "expected 4 curves to be configured")
+	assert.Equal(t, []tls.CurveID{
+		tls.CurveP256, tls.CurveP384, tls.CurveP521, tls.X25519,
+		tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
+	}, tc.CurvePreferences)
 }
 
 // TestConfigureTLSAdvanced_CurvePreferences_Invalid tests invalid curve
@@ -800,6 +806,25 @@ func TestConfigureTLSAdvanced_CurvePreferences_Invalid(t *testing.T) {
 	require.Error(t, err, "expected error for invalid curve")
 	require.ErrorContains(t, err, errInvalidCurve)
 	require.ErrorContains(t, err, "InvalidCurve")
+}
+
+// TestConfigureTLSAdvanced_CurvePreferences_HybridsNeedTLS13 checks that hybrids alone are rejected
+// when maxVersion rules out TLS 1.3, because no handshake could succeed.
+func TestConfigureTLSAdvanced_CurvePreferences_HybridsNeedTLS13(t *testing.T) {
+	t.Parallel()
+	hybrids := []string{"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"}
+
+	err := configureTLSAdvanced(&TLS{MaxVersion: tlsVersion12, CurvePreferences: hybrids}, &tls.Config{})
+	require.ErrorContains(t, err, errHybridCurvesTLS12)
+
+	for name, cfg := range map[string]*TLS{
+		"WithClassicalCurve": {MaxVersion: tlsVersion12, CurvePreferences: append([]string{"X25519"}, hybrids...)},
+		"MaxTLS13":           {MaxVersion: tlsVersion13, CurvePreferences: hybrids},
+		"NoMaxVersion":       {CurvePreferences: hybrids},
+		"NoCurves":           {MaxVersion: tlsVersion12},
+	} {
+		require.NoError(t, configureTLSAdvanced(cfg, &tls.Config{}), name)
+	}
 }
 
 // TestConfigureTLSAdvanced_CurvePreferences_EmptyList tests empty curve list is no-op

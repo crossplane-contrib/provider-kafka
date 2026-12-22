@@ -44,6 +44,7 @@ const (
 	errInvalidCipherSuite             = "invalid cipher suite"
 	errInvalidCipherSuiteTLS13        = "cipherSuites cannot be configured in TLS13"
 	errInvalidClientSessionCache      = "invalid client session cache capacity: must be >= 0"
+	errHybridCurvesTLS12              = "curvePreferences needs P256, P384, P521 or X25519 when maxVersion is TLS12: post-quantum hybrids need TLS 1.3"
 	errInvalidCurve                   = "invalid curve preference"
 	errInvalidDialTimeout             = "invalid dial timeout: must be >= 0"
 	errInvalidTLSVersion              = "invalid TLS version"
@@ -54,25 +55,14 @@ const (
 	errMissingSASLMechanism           = "SASL mechanism is required"
 )
 
-// cipherSuiteMap caches the mapping of cipher suite names to IDs.
-// Only includes secure cipher suites from tls.CipherSuites() (TLS 1.0-1.2 only).
-var cipherSuiteMap = func() map[string]uint16 {
-	m := make(map[string]uint16)
+// cipherSuiteMap maps names to the secure cipher suites in tls.CipherSuites(), TLS 1.3 ones included.
+var cipherSuiteMap = func() map[string]*tls.CipherSuite {
+	m := make(map[string]*tls.CipherSuite)
 	for _, cs := range tls.CipherSuites() {
-		m[cs.Name] = cs.ID
+		m[cs.Name] = cs
 	}
 	return m
 }()
-
-// TLS 1.3 cipher suite names that are not user-configurable in Go's tls.Config.CipherSuites
-// CipherSuites field only applies to TLS 1.0-1.2; TLS 1.3 cipher selection is automatic.
-var tls13CipherSuites = map[string]bool{
-	"TLS_AES_128_GCM_SHA256":       true,
-	"TLS_AES_256_GCM_SHA384":       true,
-	"TLS_CHACHA20_POLY1305_SHA256": true,
-	"TLS_AES_128_CCM_SHA256":       true,
-	"TLS_AES_128_CCM_8_SHA256":     true,
-}
 
 // TLS curve preference lookup map
 var tlsCurves = map[string]tls.CurveID{
@@ -80,6 +70,11 @@ var tlsCurves = map[string]tls.CurveID{
 	"P384":   tls.CurveP384,
 	"P521":   tls.CurveP521,
 	"X25519": tls.X25519,
+
+	// Post-quantum hybrids, only negotiated in TLS 1.3.
+	"X25519MLKEM768":     tls.X25519MLKEM768,
+	"SecP256r1MLKEM768":  tls.SecP256r1MLKEM768,
+	"SecP384r1MLKEM1024": tls.SecP384r1MLKEM1024,
 }
 
 // TLS version lookup map

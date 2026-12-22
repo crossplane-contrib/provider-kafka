@@ -36,7 +36,11 @@ The `tls` block also accepts these optional fields:
 - `cipherSuites`: TLS 1.2 suite names as returned by Go's `tls.CipherSuites()`,
   e.g. `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`. TLS 1.3 suites are picked automatically,
   so TLS 1.3 names are rejected, and the list must be empty when `minVersion` is `TLS13`.
-- `curvePreferences`: any of `P256`, `P384`, `P521`, `X25519`.
+- `curvePreferences`: any of `P256`, `P384`, `P521`, `X25519`, or the post-quantum hybrids `X25519MLKEM768`,
+  `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`. Leave it unset to use Go's defaults, which include the hybrids.
+  When set, only the listed values are offered, in Go's own order. The hybrids need TLS 1.3,
+  so also list a classical curve if some brokers use TLS 1.2 or don't support them.
+  Listing only hybrids is rejected when `maxVersion` is `TLS12`.
 - `serverName`: overrides the hostname used for certificate verification (SNI).
 - `dialTimeoutSeconds`: connection timeout, default `10`.
 - `clientSessionCacheCapacity`: size of the TLS session cache; `0` (default) disables it.

@@ -473,15 +473,15 @@ func configureCipherSuites(t *TLS, tc *tls.Config) error {
 
 		suites := make([]uint16, 0, len(t.CipherSuites))
 		for _, name := range t.CipherSuites {
-			// Check if this is a TLS 1.3 suite (which cannot be configured in Go)
-			if tls13CipherSuites[name] {
-				return fmt.Errorf("%s %q: TLS 1.3 cipher suites are not configurable in Go; they are automatically selected based on protocol negotiation", errInvalidCipherSuite, name)
-			}
-			id, ok := cipherSuiteMap[name]
+			suite, ok := cipherSuiteMap[name]
 			if !ok {
 				return fmt.Errorf("%s %q: valid values are from tls.CipherSuites() (TLS 1.0-1.2 only)", errInvalidCipherSuite, name)
 			}
-			suites = append(suites, id)
+			// TLS 1.3 suites cannot be configured in Go
+			if !slices.Contains(suite.SupportedVersions, tls.VersionTLS12) {
+				return fmt.Errorf("%s %q: TLS 1.3 cipher suites are not configurable in Go; they are automatically selected based on protocol negotiation", errInvalidCipherSuite, name)
+			}
+			suites = append(suites, suite.ID)
 		}
 		tc.CipherSuites = suites
 	}
@@ -495,9 +495,15 @@ func configureCurvePreferences(t *TLS, tc *tls.Config) error {
 		for _, name := range t.CurvePreferences {
 			curve, ok := tlsCurves[name]
 			if !ok {
-				return fmt.Errorf("%s %q: valid values are P256, P384, P521, X25519", errInvalidCurve, name)
+				return fmt.Errorf("%s %q: valid values are P256, P384, P521, X25519, "+
+					"X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024", errInvalidCurve, name)
 			}
 			curves = append(curves, curve)
+		}
+		// TLS 1.2 cannot negotiate the hybrids, so without a classical curve every handshake would fail.
+		isClassical := func(name string) bool { return !strings.Contains(name, "MLKEM") }
+		if tc.MaxVersion == tls.VersionTLS12 && !slices.ContainsFunc(t.CurvePreferences, isClassical) {
+			return errors.New(errHybridCurvesTLS12)
 		}
 		tc.CurvePreferences = curves
 	}
