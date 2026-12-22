@@ -24,6 +24,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/crossplane-contrib/provider-kafka/apis/cluster/v1alpha1"
+	"github.com/crossplane-contrib/provider-kafka/internal/controller/common"
 )
 
 // Setup adds a controller that reconciles ProviderConfigs by accounting for
@@ -46,7 +47,7 @@ func Setup(mgr ctrl.Manager, o controller.Options) error {
 		WithOptions(o.ForControllerRuntime()).
 		For(&v1alpha1.ProviderConfig{}).
 		Watches(&v1alpha1.ProviderConfigUsage{}, &resource.EnqueueRequestForProviderConfig{}).
-		Complete(r)
+		Complete(common.Throttle(r, o.GlobalRateLimiter))
 }
 
 // SetupGated adds a controller that reconciles ProviderConfigs by accounting for
