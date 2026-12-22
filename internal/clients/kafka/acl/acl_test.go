@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kmsg"
 	"k8s.io/apimachinery/pkg/util/json"
 
 	"github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
@@ -579,6 +580,100 @@ func TestDeleteBrokerError(t *testing.T) {
 	}
 	err := Delete(context.Background(), cl, &baseACL)
 	require.Error(t, err)
+}
+
+func TestBuildACLBuilderPermission(t *testing.T) {
+	t.Parallel()
+
+	base := func() *kadm.ACLBuilder {
+		return kadm.NewACLs().Topics(baseACL.ResourceName).Operations(kadm.OpAlterConfigs).ResourcePatternType(kadm.ACLPatternLiteral)
+	}
+	allow := base().Allow(baseACL.ResourcePrincipal).AllowHosts("*")
+	deny := base().Deny(baseACL.ResourcePrincipal).DenyHosts("*")
+
+	// Resources stored before the enum was narrowed can still hold Any and Unknown, which created an Allow ACL.
+	for permission, want := range map[string]*kadm.ACLBuilder{"Allow": allow, "Deny": deny, "Any": allow, "Unknown": allow} {
+		t.Run(permission, func(t *testing.T) {
+			t.Parallel()
+			a := baseACL
+			a.ResourcePermissionType = permission
+			got, err := buildACLBuilder(&a)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
+// TestFilterOnlyValues checks that values that match several ACLs never reach Kafka. List reports such a
+// resource as missing even when ACLs match, so deleting it cannot delete ACLs it does not own.
+func TestFilterOnlyValues(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]func(*AccessControlList){
+		"ResourceTypeAny":     func(a *AccessControlList) { a.ResourceType = kafka.ACLResourceTypeAny },
+		"ResourceTypeUnknown": func(a *AccessControlList) { a.ResourceType = kafka.ACLResourceTypeUnknown },
+		"OperationAny":        func(a *AccessControlList) { a.ResourceOperation = kafka.ACLOperationAny },
+		"OperationUnknown":    func(a *AccessControlList) { a.ResourceOperation = kafka.ACLOperationUnknown },
+		"PatternAny":          func(a *AccessControlList) { a.ResourcePatternTypeFilter = kafka.ACLPatternTypeAny },
+		"PatternMatch":        func(a *AccessControlList) { a.ResourcePatternTypeFilter = kafka.ACLPatternTypeMatch },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := baseACL
+			mutate(&a)
+			cl := &fakeACLAdmin{
+				createResults:   kadm.CreateACLsResults{{Principal: a.ResourcePrincipal}},
+				describeResults: kadm.DescribeACLsResults{{Described: kadm.DescribedACLs{{Principal: a.ResourcePrincipal}}}},
+			}
+
+			got, err := List(context.Background(), cl, &a)
+			require.NoError(t, err)
+			assert.Nil(t, got)
+
+			require.ErrorContains(t, Create(context.Background(), cl, &a), errFilterOnly)
+			require.ErrorContains(t, Delete(context.Background(), cl, &a), errFilterOnly)
+		})
+	}
+}
+
+// TestDenyIntegration checks the permission Kafka stores, because List only echoes the requested one.
+func TestDenyIntegration(t *testing.T) {
+	if len(dataTesting) == 0 {
+		t.Skip("KAFKA_CONFIG not set, skipping integration test")
+	}
+
+	ctx := context.Background()
+	cl, err := kafka.NewAdminClient(ctx, dataTesting, nil)
+	require.NoError(t, err)
+
+	a := baseACL
+	a.ResourceName = "test-acl-deny-topic"
+	a.ResourcePrincipal = "User:denied"
+	a.ResourcePermissionType = kafka.ACLPermissionTypeDeny
+	t.Cleanup(func() { _ = Delete(ctx, cl, &a) })
+	require.NoError(t, Create(ctx, cl, &a))
+
+	// No principals or hosts match any, so this finds the ACL whatever its permission is.
+	all := kadm.NewACLs().Topics(a.ResourceName).Operations().ResourcePatternType(kadm.ACLPatternLiteral).
+		Allow().AllowHosts().Deny().DenyHosts()
+	var found kadm.DescribedACLs
+	require.Eventually(t, func() bool {
+		res, err := cl.DescribeACLs(ctx, all)
+		if err != nil || len(res) == 0 {
+			return false
+		}
+		found = res[0].Described
+		return len(found) > 0
+	}, 5*time.Second, 200*time.Millisecond)
+	require.Len(t, found, 1)
+	assert.Equal(t, kmsg.ACLPermissionTypeDeny, found[0].Permission)
+
+	require.NoError(t, Delete(ctx, cl, &a))
+	require.Eventually(t, func() bool {
+		got, err := List(ctx, cl, &a)
+		return err == nil && got == nil
+	}, 5*time.Second, 200*time.Millisecond)
 }
 
 // TestListAtProviderNotFound verifies that List returns nil when the ACL does not exist.

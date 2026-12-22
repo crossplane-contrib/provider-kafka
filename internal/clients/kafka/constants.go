@@ -14,16 +14,22 @@ const (
 	ACLResourceTypeTransactionalID = "TransactionalID"
 	ACLResourceTypeCluster         = "Cluster"
 	ACLResourceTypeAny             = "Any"
+	ACLResourceTypeUnknown         = "Unknown"
 
 	// ACL operations
 	ACLOperationAlterConfigs = "AlterConfigs"
 	ACLOperationRead         = "Read"
 	ACLOperationWrite        = "Write"
 	ACLOperationDescribe     = "Describe"
+	ACLOperationAny          = "Any"
+	ACLOperationUnknown      = "Unknown"
 
 	// ACL permission and pattern types
 	ACLPermissionTypeAllow = "Allow"
+	ACLPermissionTypeDeny  = "Deny"
 	ACLPatternTypeLiteral  = "Literal"
+	ACLPatternTypeAny      = "Any"
+	ACLPatternTypeMatch    = "Match"
 
 	// default Secret field names for TLS certificates, like managed by cert-manager
 	defaultCACertificateField         = "ca.crt"
