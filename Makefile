@@ -74,6 +74,7 @@ $(UP):
 	@chmod +x $(UP)
 	@$(OK) installing up $(UP_VERSION)
 
+.PHONY: xpkg.extensions
 xpkg.extensions: sbom
 	@$(INFO) Preparing package extensions
 	@mkdir -p $(EXTENSIONS_DIR)/readme
@@ -88,22 +89,27 @@ xpkg.extensions: sbom
 	fi
 	@$(OK) Package extensions prepared at $(EXTENSIONS_DIR)
 
+.PHONY: xpkg.append
 xpkg.append: xpkg.extensions $(UP)
 	@$(INFO) Appending extensions to $(XPKG_REG_ORGS)/$(PROJECT_NAME):$(VERSION)
 	@$(UP) alpha xpkg append --extensions-root=$(EXTENSIONS_DIR) $(XPKG_REG_ORGS)/$(PROJECT_NAME):$(VERSION) || $(FAIL)
 	@$(OK) Appended extensions to $(XPKG_REG_ORGS)/$(PROJECT_NAME):$(VERSION)
 
+.PHONY: go.cachedir
 go.cachedir:
 	@go env GOCACHE
 
+.PHONY: go.mod.cachedir
 go.mod.cachedir:
 	@go env GOMODCACHE
 
+.PHONY: fallthrough
 fallthrough: submodules
 	@echo Initial setup complete. Running make again . . .
 	@make
 
 # Update the submodules, such as the common build scripts.
+.PHONY: submodules
 submodules:
 	@git submodule sync
 	@git submodule update --init --recursive
@@ -116,12 +122,11 @@ build.init: $(CROSSPLANE_CLI)
 # This is for running out-of-cluster locally, and is for convenience. Running
 # this make target will print out the command which was used. For more control,
 # try running the binary directly with different arguments.
+.PHONY: run
 run: go.build
 	@$(INFO) Running Crossplane locally out-of-cluster . . .
 	@# To see other arguments that can be provided, run the command with --help instead
 	$(GO_OUT_DIR)/provider --debug
-
-.PHONY: submodules fallthrough run
 
 # ====================================================================================
 # Special Targets
@@ -138,29 +143,32 @@ endef
 # binary will try to use CROSSPLANE_HELP if it is set, and this is for something different.
 export CROSSPLANE_MAKE_HELP
 
+.PHONY: crossplane.help
 crossplane.help:
 	@echo "$$CROSSPLANE_MAKE_HELP"
 
+.PHONY: help-special
 help-special: crossplane.help
-
-.PHONY: crossplane.help help-special
 
 # ====================================================================================
 # Development and Testing
 
 -include build/makelib/controlplane.mk
 
+.PHONY: local-deploy
 local-deploy: build.all controlplane.up local.xpkg.deploy.provider.$(PROJECT_NAME)
 	@$(INFO) running locally built provider
 	@$(KUBECTL) wait provider.pkg $(PROJECT_NAME) --for condition=Healthy --timeout 5m
 	@$(KUBECTL) -n crossplane-system wait --for=condition=Available deployment --all --timeout=5m
 	@$(OK) running locally built provider
 
+.PHONY: dev
 dev: $(KIND) $(KUBECTL) $(DOCKER)
 	@($(MAKE) -s kind-setup)
 	@$(INFO) Starting Provider Kafka controllers
 	@$(GO) run cmd/provider/main.go --debug
 
+.PHONY: kind-setup
 kind-setup: $(KIND) $(HELM) $(KUBECTL)
 	@$(KIND) get clusters | grep $(KIND_CLUSTER_NAME) || ( \
 		$(INFO) Creating kind cluster; \
@@ -173,6 +181,7 @@ kind-setup: $(KIND) $(HELM) $(KUBECTL)
 	@$(INFO) Installing Provider Kafka CRDs
 	@$(KUBECTL) apply -R -f package/crds
 
+.PHONY: kind-kafka-setup
 kind-kafka-setup: $(HELM) $(KIND) $(KUBECTL)
 	@$(INFO) Installing Kafka cluster in kind
 	@$(HELM) repo add strimzi https://strimzi.io/charts
@@ -217,6 +226,7 @@ kind-kafka-setup: $(HELM) $(KIND) $(KUBECTL)
 	@$(KUBECTL) -n kafka-cluster create secret generic kafka-creds --from-file=credentials=kc.json \
 	--dry-run=client -o yaml | $(KUBECTL) apply -f -
 
+.PHONY: review
 review:
 	@$(MAKE) reviewable
 	@$(MAKE) sbom
@@ -230,31 +240,38 @@ $(SYFT):
 	@mv $(TOOLS_HOST_DIR)/syft $(SYFT)
 	@$(OK) installing syft $(SYFT_VERSION)
 
+.PHONY: sbom
 sbom: $(SYFT)
 	@$(INFO) Generating SPDX SBOM
 	@mkdir -p $(EXTENSIONS_DIR)/sbom
 	@$(SYFT) scan dir:. --source-name $(PROJECT_NAME) --source-version $(VERSION) -o spdx-json=$(EXTENSIONS_DIR)/sbom/sbom.spdx.json
 	@$(OK) SBOM generated at $(EXTENSIONS_DIR)/sbom/sbom.spdx.json
 	
+.PHONY: test
 test: integration-tests.init integration-tests.run integration-tests.done
 
+.PHONY: integration-tests.init
 integration-tests.init: $(HELM) $(KIND) $(KUBECTL)
 	@$(MAKE) -s kind-setup
 	@$(MAKE) -s kind-kafka-setup
 
+.PHONY: integration-tests.run
 integration-tests.run: $(HELM) $(KIND) $(KUBECTL)
 	@KAFKA_CONFIG=$$($(KUBECTL) get secret kafka-creds -n kafka-cluster -o jsonpath='{.data.credentials}' | base64 -d) $(MAKE) -j2 -s go.test.unit
 
+.PHONY: integration-tests.done
 integration-tests.done: $(KIND) $(KUBECTL)
 	@$(INFO) Deleting kind cluster
 	@$(KIND) delete cluster --name=$(KIND_CLUSTER_NAME)
 
 # "make e2e" comes from the build submodule and runs e2e.init and e2e.run.
 # It has to be phony, or the e2e folder makes it look up to date and nothing runs.
+.PHONY: e2e
 e2e.init: e2e.setup
 e2e.run: e2e.chainsaw
 
 # Strimzi's user operator removes the ACLs and SCRAM users it didn't create, so it is stopped before the tests.
+.PHONY: e2e.setup
 e2e.setup: DRC_FILE = e2e/runtimeconfig.yaml
 e2e.setup: local-deploy
 	@# Resume Strimzi if a previous run paused it, or its resources never become ready.
@@ -265,9 +282,9 @@ e2e.setup: local-deploy
 	@$(KUBECTL) scale deployment dev-entity-operator -n kafka-cluster --replicas=0
 	@$(KUBECTL) apply -f e2e/setup.yaml
 
+.PHONY: e2e.chainsaw
 e2e.chainsaw: $(CHAINSAW) $(KUBECTL)
 	@$(INFO) running end-to-end tests
+	@$(KUBECTL) config use-context "kind-$(KIND_CLUSTER_NAME)"
 	@KUBECTL=$(KUBECTL) $(CHAINSAW) test e2e/tests --config e2e/chainsaw.yaml || $(FAIL)
 	@$(OK) running end-to-end tests
-
-.PHONY: e2e e2e.setup e2e.chainsaw dev kind-setup kind-kafka-setup review sbom test xpkg.extensions xpkg.append
