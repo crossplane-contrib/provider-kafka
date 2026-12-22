@@ -144,7 +144,8 @@ func Delete(ctx context.Context, client *kadm.Client, name string) error {
 	return nil
 }
 
-// Update determines if a Topic Partition or a Topic Admin Config update needs to be called and routes properly.
+// Update applies the partition count and the config of desired. It returns nil only when both are applied,
+// because the caller then records the config keys as managed.
 // Keys in managedKeys that desired no longer sets go back to the broker default.
 func Update(ctx context.Context, client *kadm.Client, desired *Topic, managedKeys []string) error {
 	existing, err := Get(ctx, client, desired.Name)
@@ -156,7 +157,9 @@ func Update(ctx context.Context, client *kadm.Client, desired *Topic, managedKey
 	}
 
 	if desired.Partitions != existing.Partitions {
-		return updatePartitions(ctx, client, desired, existing)
+		if err := updatePartitions(ctx, client, desired, existing); err != nil {
+			return err
+		}
 	}
 
 	if desired.ReplicationFactor != existing.ReplicationFactor {

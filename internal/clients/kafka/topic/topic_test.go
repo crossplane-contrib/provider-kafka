@@ -715,11 +715,9 @@ func TestUpdateConfig(t *testing.T) {
 		"status.atProvider.config should reflect the updated retention.ms")
 }
 
-// TestCreate_AlreadyExistsRace verifies that Create succeeds when another
-// controller creates the topic between Get and CreateTopics (race condition).
-// The raw kadm.CreateTopics call simulates that external creation.
 // TestUpdateResetsRemovedConfigKeys checks that a managed key missing from the spec goes back to the
-// broker default, and that an override the spec never set is left alone.
+// broker default, even when the partition count changes in the same update,
+// and that an override the spec never set is left alone.
 func TestUpdateResetsRemovedConfigKeys(t *testing.T) {
 	if len(dataTesting) == 0 {
 		t.Skip("KAFKA_CONFIG not set, skipping integration test")
@@ -750,9 +748,13 @@ func TestUpdateResetsRemovedConfigKeys(t *testing.T) {
 	}
 	require.Eventually(t, overrides(foreignKey, configKeyRetentionMs), 10*time.Second, 200*time.Millisecond)
 
-	desired := &Topic{Name: topicName, Partitions: 1, ReplicationFactor: 1}
+	desired := &Topic{Name: topicName, Partitions: 2, ReplicationFactor: 1}
 	require.NoError(t, Update(ctx, client, desired, []string{configKeyRetentionMs}))
 	require.Eventually(t, overrides(foreignKey), 10*time.Second, 200*time.Millisecond, "retention.ms not reset")
+	require.Eventually(t, func() bool {
+		got, err := Get(ctx, client, topicName)
+		return err == nil && got.Partitions == desired.Partitions
+	}, 10*time.Second, 200*time.Millisecond, "partitions not updated")
 }
 
 func TestRemovedConfigKeys(t *testing.T) {
@@ -766,6 +768,9 @@ func TestRemovedConfigKeys(t *testing.T) {
 	assert.Empty(t, RemovedConfigKeys(nil, nil, observed), "overrides the spec never set are not managed")
 }
 
+// TestCreate_AlreadyExistsRace verifies that Create succeeds when another
+// controller creates the topic between Get and CreateTopics (race condition).
+// The raw kadm.CreateTopics call simulates that external creation.
 func TestCreate_AlreadyExistsRace(t *testing.T) {
 	if len(dataTesting) == 0 {
 		t.Skip("KAFKA_CONFIG not set, skipping integration test")
