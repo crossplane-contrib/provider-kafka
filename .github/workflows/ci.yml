@@ -7,6 +7,12 @@ on:
   pull_request:
     branches:
       - main
+    # Compared against the whole PR diff, so merging main into the branch doesn't count.
+    paths-ignore:
+      - "**.md"
+      - "**.png"
+      - "**.jpg"
+      - ".github/**"
   workflow_dispatch: {}
 
 concurrency:
