@@ -148,3 +148,9 @@ and closes it after `--client-idle-timeout` (env `CLIENT_IDLE_TIMEOUT`, default 
 When a TLS Secret or CA file that the credentials reference changes, the next reconcile builds a new client
 with the new certificates. To detect the change, every reconcile reads the referenced TLS Secrets;
 with `--enable-secret-cache=false` each of those reads is a request to the API server.
+
+**Reconcile rate and concurrency**: `--max-reconcile-rate` (default `10`) caps reconciles per second across all controllers,
+with bursts of up to 10 times that rate. Each reconcile waits for its turn before it runs,
+so a resource that keeps failing still backs off exponentially, up to 60s between retries.
+`--max-concurrent-reconciles` (default `10`) sets how many resources each controller reconciles at the same time;
+a reconcile waiting for its turn counts toward that limit. The provider refuses to start if either value is 0 or less.

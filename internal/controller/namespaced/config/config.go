@@ -19,12 +19,12 @@ package config
 import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/event"
-	"github.com/crossplane/crossplane-runtime/v2/pkg/ratelimiter"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/providerconfig"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/crossplane-contrib/provider-kafka/apis/namespaced/v1alpha1"
+	"github.com/crossplane-contrib/provider-kafka/internal/controller/common"
 )
 
 // Setup adds a controller that reconciles ProviderConfigs and
@@ -54,7 +54,7 @@ func setupNamespacedProviderConfig(mgr ctrl.Manager, o controller.Options) error
 		WithOptions(o.ForControllerRuntime()).
 		For(&v1alpha1.ProviderConfig{}).
 		Watches(&v1alpha1.ProviderConfigUsage{}, &resource.EnqueueRequestForProviderConfig{}).
-		Complete(ratelimiter.NewReconciler(name, r, o.GlobalRateLimiter))
+		Complete(common.Throttle(r, o.GlobalRateLimiter))
 }
 
 func setupClusterProviderConfig(mgr ctrl.Manager, o controller.Options) error {
@@ -74,7 +74,7 @@ func setupClusterProviderConfig(mgr ctrl.Manager, o controller.Options) error {
 		WithOptions(o.ForControllerRuntime()).
 		For(&v1alpha1.ClusterProviderConfig{}).
 		Watches(&v1alpha1.ProviderConfigUsage{}, &resource.EnqueueRequestForProviderConfig{}).
-		Complete(ratelimiter.NewReconciler(name, r, o.GlobalRateLimiter))
+		Complete(common.Throttle(r, o.GlobalRateLimiter))
 }
 
 // SetupGated adds a controller that reconciles ProviderConfigs by accounting for
