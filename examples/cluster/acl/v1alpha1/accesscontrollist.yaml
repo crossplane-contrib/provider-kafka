@@ -5,17 +5,17 @@ metadata:
 spec:
   forProvider:
     resourceName: marshmallory
-    # Valid values are: Any, Topic, Group,
+    # Valid values are: Topic, Group,
     # Cluster, TransactionalID
     resourceType: "Topic"
     resourcePrincipal: "User:Mal"
     resourceHost: "*"
-    # Valid values are: Unknown, Any, All, Read, Write,
+    # Valid values are: All, Read, Write,
     # Create, Delete, Alter, Describe, ClusterAction,
     # DescribeConfigs, AlterConfigs, IdempotentWrite
     resourceOperation: "AlterConfigs"
     resourcePermissionType: "Allow"
-    # Valid values are: Prefixed, Any, Match, Literal
+    # Valid values are: Prefixed, Literal
     resourcePatternTypeFilter: "Literal"
   providerConfigRef:
     name: example

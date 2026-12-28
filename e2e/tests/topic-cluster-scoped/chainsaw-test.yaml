@@ -1,0 +1,40 @@
+# The controllers share their logic between scopes, so one kind is enough to cover
+# the cluster-scoped credentials lookup.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: topic-cluster-scoped
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: topic.kafka.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-cluster-scoped
+              spec:
+                forProvider:
+                  replicationFactor: 1
+                  partitions: 1
+                providerConfigRef:
+                  name: e2e
+        - assert:
+            resource:
+              apiVersion: topic.kafka.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-cluster-scoped
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  partitions: 1
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: topic.kafka.crossplane.io/v1alpha1
+              kind: Topic
+              name: e2e-topic-cluster-scoped

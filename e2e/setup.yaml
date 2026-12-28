@@ -1,0 +1,24 @@
+# Provider configs for both scopes. "make kind-kafka-setup" creates the kafka-creds Secret.
+apiVersion: kafka.m.crossplane.io/v1alpha1
+kind: ClusterProviderConfig
+metadata:
+  name: e2e
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: kafka-cluster
+      name: kafka-creds
+      key: credentials
+---
+apiVersion: kafka.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: e2e
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: kafka-cluster
+      name: kafka-creds
+      key: credentials

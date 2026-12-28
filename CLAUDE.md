@@ -70,6 +70,7 @@ make build           # Build provider image
 make dev             # Install CRDs, run provider out-of-cluster
 make local-deploy    # Build image + deploy as Crossplane package in kind
 make test            # Full integration tests (spins up kind + kafka, needs docker)
+make e2e             # Deploy provider + kafka in kind, run chainsaw tests in e2e/tests
 ```
 
 ### Running tests locally

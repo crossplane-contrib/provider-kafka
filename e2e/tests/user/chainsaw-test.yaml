@@ -1,0 +1,76 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: user
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              metadata:
+                name: e2e-user
+              spec:
+                forProvider:
+                  mechanisms:
+                    - SCRAM-SHA-512
+                writeConnectionSecretToRef:
+                  name: e2e-user-credentials
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              metadata:
+                name: e2e-user
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  mechanisms:
+                    - SCRAM-SHA-512
+    - name: log-in-with-the-connection-secret
+      try:
+        - script: &login
+            content: |
+              set -euo pipefail
+              get() { kubectl -n "$NAMESPACE" get secret e2e-user-credentials -o jsonpath="{.data.$1}" | base64 -d; }
+              KAFKA_USERNAME=$(get username) KAFKA_PASSWORD=$(get password) ../../kafka.sh broker-api-versions >/dev/null
+    - name: add-a-mechanism
+      try:
+        - patch:
+            resource:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              metadata:
+                name: e2e-user
+              spec:
+                forProvider:
+                  mechanisms:
+                    - SCRAM-SHA-256
+                    - SCRAM-SHA-512
+        - assert:
+            resource:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              metadata:
+                name: e2e-user
+              status:
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  (sort(mechanisms)):
+                    - SCRAM-SHA-256
+                    - SCRAM-SHA-512
+        # The generated password must survive the update.
+        - script: *login
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              name: e2e-user

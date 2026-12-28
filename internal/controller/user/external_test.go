@@ -130,7 +130,7 @@ func TestResolvePassword(t *testing.T) {
 				Build()
 
 			e := &External{kube: kube}
-			got, err := e.resolvePassword(context.Background(), tc.cr)
+			got, _, err := e.resolvePassword(context.Background(), tc.cr)
 			if tc.wantErr {
 				require.Error(t, err)
 				return
@@ -247,15 +247,20 @@ func TestPopulateAtProvider(t *testing.T) {
 
 // fakeScramClient records the SCRAM alterations the controller asks for.
 type fakeScramClient struct {
-	upserts []kadm.UpsertSCRAM
-	deletes []kadm.DeleteSCRAM
+	described kadm.DescribedUserSCRAMs
+	alterErr  error
+	upserts   []kadm.UpsertSCRAM
+	deletes   []kadm.DeleteSCRAM
 }
 
 func (f *fakeScramClient) DescribeUserSCRAMs(_ context.Context, _ ...string) (kadm.DescribedUserSCRAMs, error) {
-	return kadm.DescribedUserSCRAMs{}, nil
+	return f.described, nil
 }
 
 func (f *fakeScramClient) AlterUserSCRAMs(_ context.Context, del []kadm.DeleteSCRAM, upsert []kadm.UpsertSCRAM) (kadm.AlteredUserSCRAMs, error) {
+	if f.alterErr != nil {
+		return nil, f.alterErr
+	}
 	f.upserts = append(f.upserts, upsert...)
 	f.deletes = append(f.deletes, del...)
 	return kadm.AlteredUserSCRAMs{}, nil
@@ -326,6 +331,83 @@ func TestUpdateDeletesRemovedMechanisms(t *testing.T) {
 			assert.ElementsMatch(t, tc.wantDeletes, mechNames(nil, cl.deletes))
 		})
 	}
+}
+
+// TestPasswordRotation checks that a new password in the Secret reaches Kafka,
+// and that the connection Secret never gets a password Kafka does not have.
+func TestPasswordRotation(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	s := secret("my-secret", "default", map[string][]byte{"password": []byte("old"), "other": []byte("other")})
+	kube := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(s).Build()
+
+	cl := &fakeScramClient{described: kadm.DescribedUserSCRAMs{
+		"alice": {User: "alice", CredInfos: []kadm.CredInfo{{Mechanism: kadm.ScramSha512, Iterations: 4096}}},
+	}}
+	e := &External{kafkaClient: cl, kube: kube}
+	cr := userWithPasswordRef("my-secret", "default", "password")
+	meta.SetExternalName(cr, "alice")
+
+	observe := func(wantUpToDate bool, wantPassword string) {
+		t.Helper()
+		obs, err := e.Observe(ctx, cr)
+		require.NoError(t, err)
+		assert.Equal(t, wantUpToDate, obs.ResourceUpToDate)
+		assert.Equal(t, wantPassword, string(obs.ConnectionDetails[PasswordSecretKey]))
+	}
+	update := func(wantPassword string) {
+		t.Helper()
+		cl.upserts = nil
+		up, err := e.Update(ctx, cr)
+		require.NoError(t, err)
+		require.Len(t, cl.upserts, 1)
+		assert.Equal(t, wantPassword, cl.upserts[0].Password)
+		assert.Equal(t, wantPassword, string(up.ConnectionDetails[PasswordSecretKey]))
+	}
+
+	observe(false, "old") // not applied yet, but published for users imported with the Observe policy
+	update("old")
+	observe(true, "old")
+
+	s.Data["password"] = []byte("new")
+	require.NoError(t, kube.Update(ctx, s))
+	observe(false, "")
+
+	cl.alterErr = errors.New("boom")
+	_, err := e.Update(ctx, cr)
+	require.ErrorIs(t, err, cl.alterErr)
+	cl.alterErr = nil
+	observe(false, "") // a failed update must be retried
+
+	update("new")
+	observe(true, "new")
+
+	cr.Spec.ForProvider.PasswordSecretRef.Key = "other"
+	observe(false, "")
+	update("other")
+	observe(true, "other")
+}
+
+// TestConnectionSecretReadErrorKeepsPassword checks that a failed read of the connection Secret
+// stops the reconcile. The Secret may still hold the password, so generating one would replace it in Kafka.
+func TestConnectionSecretReadErrorKeepsPassword(t *testing.T) {
+	t.Parallel()
+
+	errBoom := errors.New("boom")
+	cl := &fakeScramClient{}
+	e := &External{kafkaClient: cl, kube: &test.MockClient{MockGet: test.NewMockGetFn(errBoom)}}
+	cr := userWithWriteRef("out-secret", "default")
+
+	_, err := e.Update(context.Background(), cr)
+	require.ErrorIs(t, err, errBoom)
+
+	_, err = e.Create(context.Background(), cr)
+	require.ErrorIs(t, err, errBoom)
+
+	assert.Empty(t, cl.upserts)
 }
 
 // mechNames flattens whichever of the two alteration slices is non-nil into
@@ -422,7 +504,7 @@ func TestResolvePasswordNamespaced(t *testing.T) {
 				Build()
 
 			e := &External{kube: kube}
-			got, err := e.resolvePassword(context.Background(), tc.cr)
+			got, _, err := e.resolvePassword(context.Background(), tc.cr)
 			if tc.wantErr {
 				require.Error(t, err)
 				return

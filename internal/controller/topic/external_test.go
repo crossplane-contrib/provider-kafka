@@ -144,6 +144,7 @@ func TestObserveFirstReconcileNotUpToDate(t *testing.T) {
 			cr := &v1alpha1.Topic{}
 			cr.Spec.ForProvider = tc.spec
 			cr.Status.AtProvider.ID = tc.existingID
+			manageSpecConfigKeys(cr)
 
 			statusPopulated := cr.Status.AtProvider.ID != ""
 
@@ -152,6 +153,65 @@ func TestObserveFirstReconcileNotUpToDate(t *testing.T) {
 			assert.Equal(t, tc.wantUpToDate, got, tc.reason)
 		})
 	}
+}
+
+// TestManagedConfigKeys follows a config key from the spec to its removal.
+func TestManagedConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	value := "86400000"
+	overridden := &kafkatopic.Topic{
+		ID:        testTopicID,
+		Config:    map[string]*string{testRetentionMS: &value},
+		Overrides: []string{testRetentionMS, "max.message.bytes"},
+	}
+	newTopic := func() *v1alpha1.Topic {
+		cr := &v1alpha1.Topic{}
+		cr.Spec.ForProvider.Config = map[string]*string{testRetentionMS: &value}
+		cr.Status.AtProvider.ID = testTopicID
+		return cr
+	}
+
+	t.Run("ResetAfterRemoval", func(t *testing.T) {
+		t.Parallel()
+		cr := newTopic()
+		setObservation(cr, overridden)
+		assert.False(t, isResourceUpToDate(cr, true, overridden), "Update must run to record the key")
+		manageSpecConfigKeys(cr)
+		setObservation(cr, overridden)
+		assert.Equal(t, []string{testRetentionMS}, cr.Status.AtProvider.ManagedConfigKeys)
+		assert.True(t, isResourceUpToDate(cr, true, overridden))
+
+		cr.Spec.ForProvider.Config = nil
+		setObservation(cr, overridden)
+		assert.False(t, isResourceUpToDate(cr, true, overridden), "the removed key is still overridden")
+
+		reset := &kafkatopic.Topic{ID: testTopicID, Overrides: []string{"max.message.bytes"}}
+		setObservation(cr, reset)
+		assert.Empty(t, cr.Status.AtProvider.ManagedConfigKeys)
+		assert.True(t, isResourceUpToDate(cr, true, reset))
+	})
+
+	t.Run("ObserveNeverTakesOverAKey", func(t *testing.T) {
+		t.Parallel()
+		cr := newTopic()
+		setObservation(cr, overridden)
+		cr.Spec.ForProvider.Config = nil
+		setObservation(cr, overridden)
+		assert.Empty(t, cr.Status.AtProvider.ManagedConfigKeys)
+		assert.True(t, isResourceUpToDate(cr, true, overridden))
+	})
+
+	t.Run("AnotherTopicStartsUnmanaged", func(t *testing.T) {
+		t.Parallel()
+		cr := newTopic()
+		manageSpecConfigKeys(cr)
+		cr.Spec.ForProvider.Config = nil
+		recreated := &kafkatopic.Topic{ID: "def-456", Overrides: []string{testRetentionMS}}
+		setObservation(cr, recreated)
+		assert.Empty(t, cr.Status.AtProvider.ManagedConfigKeys)
+		assert.True(t, isResourceUpToDate(cr, true, recreated))
+	})
 }
 
 func TestPopulateTopicAtProvider(t *testing.T) {

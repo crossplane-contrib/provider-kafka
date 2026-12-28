@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -693,7 +694,7 @@ func TestUpdateConfig(t *testing.T) {
 		ReplicationFactor: original.ReplicationFactor,
 		Partitions:        original.Partitions,
 		Config:            map[string]*string{configKeyRetentionMs: &newRetention},
-	})
+	}, nil)
 	require.NoError(t, err, "Update config should succeed")
 
 	// Brokers apply config changes from the KRaft metadata log asynchronously,
@@ -712,6 +713,59 @@ func TestUpdateConfig(t *testing.T) {
 	require.NotNil(t, got.Config)
 	assert.Equal(t, newRetention, *got.Config[configKeyRetentionMs],
 		"status.atProvider.config should reflect the updated retention.ms")
+}
+
+// TestUpdateResetsRemovedConfigKeys checks that a managed key missing from the spec goes back to the
+// broker default, even when the partition count changes in the same update,
+// and that an override the spec never set is left alone.
+func TestUpdateResetsRemovedConfigKeys(t *testing.T) {
+	if len(dataTesting) == 0 {
+		t.Skip("KAFKA_CONFIG not set, skipping integration test")
+	}
+
+	ctx := context.Background()
+	client, err := kafka.NewAdminClient(ctx, dataTesting, nil)
+	require.NoError(t, err, "failed to create admin client")
+
+	const (
+		topicName  = "test-reset-removed-config"
+		foreignKey = "max.message.bytes"
+	)
+	retention, maxBytes := "172800000", "2000000"
+	require.NoError(t, Create(ctx, client, &Topic{
+		Name:              topicName,
+		Partitions:        1,
+		ReplicationFactor: 1,
+		Config:            map[string]*string{configKeyRetentionMs: &retention, foreignKey: &maxBytes},
+	}))
+	t.Cleanup(func() { _ = Delete(ctx, client, topicName) })
+
+	overrides := func(want ...string) func() bool {
+		return func() bool {
+			got, err := Get(ctx, client, topicName)
+			return err == nil && assert.ObjectsAreEqual(want, slices.Sorted(slices.Values(got.Overrides)))
+		}
+	}
+	require.Eventually(t, overrides(foreignKey, configKeyRetentionMs), 10*time.Second, 200*time.Millisecond)
+
+	desired := &Topic{Name: topicName, Partitions: 2, ReplicationFactor: 1}
+	require.NoError(t, Update(ctx, client, desired, []string{configKeyRetentionMs}))
+	require.Eventually(t, overrides(foreignKey), 10*time.Second, 200*time.Millisecond, "retention.ms not reset")
+	require.Eventually(t, func() bool {
+		got, err := Get(ctx, client, topicName)
+		return err == nil && got.Partitions == desired.Partitions
+	}, 10*time.Second, 200*time.Millisecond, "partitions not updated")
+}
+
+func TestRemovedConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	value := "1"
+	observed := &Topic{Overrides: []string{"a", "b", "foreign"}}
+	config := map[string]*string{"c": &value, "a": &value}
+
+	assert.Equal(t, []string{"b"}, RemovedConfigKeys(config, []string{"a", "b", "reset"}, observed))
+	assert.Empty(t, RemovedConfigKeys(nil, nil, observed), "overrides the spec never set are not managed")
 }
 
 // TestCreate_AlreadyExistsRace verifies that Create succeeds when another

@@ -1,0 +1,53 @@
+# The controllers share the credentials lookup, so one kind is enough to cover the namespaced ProviderConfig.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: topic-namespaced-config
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: kafka.m.crossplane.io/v1alpha1
+              kind: ProviderConfig
+              metadata:
+                name: e2e-namespaced
+              spec:
+                credentials:
+                  source: Secret
+                  secretRef:
+                    namespace: kafka-cluster
+                    name: kafka-creds
+                    key: credentials
+        - apply:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-namespaced-config
+              spec:
+                forProvider:
+                  replicationFactor: 1
+                  partitions: 1
+                providerConfigRef:
+                  name: e2e-namespaced
+                  kind: ProviderConfig
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-namespaced-config
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  partitions: 1
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              name: e2e-topic-namespaced-config

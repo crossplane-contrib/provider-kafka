@@ -1,0 +1,21 @@
+apiVersion: chainsaw.kyverno.io/v1alpha2
+kind: Configuration
+metadata:
+  name: provider-kafka
+spec:
+  timeouts:
+    apply: 30s
+    assert: 2m
+    cleanup: 2m
+    delete: 2m
+    error: 1m
+    exec: 1m
+  error:
+    catch:
+      - describe:
+          apiVersion: pkg.crossplane.io/v1
+          kind: Provider
+      - podLogs:
+          namespace: crossplane-system
+          selector: pkg.crossplane.io/provider=provider-kafka
+          tail: 200

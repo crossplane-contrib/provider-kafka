@@ -1,0 +1,111 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: topic
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              spec:
+                forProvider:
+                  replicationFactor: 1
+                  partitions: 1
+                  config:
+                    retention.ms: "172800000"
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  partitions: 1
+                  config:
+                    retention.ms: "172800000"
+    - name: change-partitions-and-config
+      try:
+        - patch:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              spec:
+                forProvider:
+                  partitions: 2
+                  config:
+                    retention.ms: "86400000"
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              status:
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  partitions: 2
+                  config:
+                    retention.ms: "86400000"
+    # max.message.bytes is set behind the provider's back, so it must survive.
+    - name: remove-config-key
+      try:
+        - script:
+            content: >-
+              ../../kafka.sh configs --alter --entity-type topics --entity-name e2e-topic
+              --add-config max.message.bytes=2000000
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              status:
+                atProvider:
+                  config:
+                    max.message.bytes: "2000000"
+                  managedConfigKeys:
+                    - retention.ms
+        - patch:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              spec:
+                forProvider:
+                  config:
+                    retention.ms: null
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic
+              status:
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  config:
+                    max.message.bytes: "2000000"
+                    # Kafka's default
+                    retention.ms: "604800000"
+                  (managedConfigKeys == null): true
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              name: e2e-topic

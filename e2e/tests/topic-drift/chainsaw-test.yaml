@@ -1,0 +1,76 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: topic-drift
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-drift
+              spec:
+                forProvider:
+                  replicationFactor: 1
+                  partitions: 1
+                  config:
+                    retention.ms: "172800000"
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert: &synced
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-drift
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  config:
+                    retention.ms: "172800000"
+    - name: restore-config
+      try:
+        - script:
+            content: >-
+              ../../kafka.sh configs --alter --entity-type topics --entity-name e2e-topic-drift
+              --add-config retention.ms=86400000
+        # The status shows the outside change until the poll after the one that reverts it.
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-drift
+              status:
+                atProvider:
+                  config:
+                    retention.ms: "86400000"
+        - assert: *synced
+    - name: recreate-deleted-topic
+      try:
+        - script:
+            timeout: 2m
+            content: |
+              set -eu
+              topic_id() { ../../kafka.sh topics --describe --topic e2e-topic-drift | sed -n 's/.*TopicId: \([^[:space:]]*\).*/\1/p'; }
+              old=$(topic_id)
+              test -n "$old"
+              ../../kafka.sh topics --delete --topic e2e-topic-drift
+              until new=$(topic_id) && [ -n "$new" ] && [ "$new" != "$old" ]; do sleep 2; done
+              ../../kafka.sh topics --describe --topic e2e-topic-drift
+            check:
+              ($error): ~
+              (contains($stdout, 'retention.ms=172800000')): true
+        - assert: *synced
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              name: e2e-topic-drift

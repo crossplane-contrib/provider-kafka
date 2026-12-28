@@ -1,0 +1,59 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: acl-deny
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl-deny
+              spec:
+                forProvider:
+                  resourceName: e2e-acl-deny
+                  resourceType: Topic
+                  resourcePrincipal: User:e2e-acl-deny
+                  resourceHost: "*"
+                  resourceOperation: Read
+                  resourcePermissionType: Deny
+                  resourcePatternTypeFilter: Literal
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl-deny
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  resourceName: e2e-acl-deny
+                  resourcePermissionType: Deny
+    # The status only repeats the spec, so ask Kafka.
+    - name: check-kafka
+      try:
+        - script:
+            content: ../../kafka.sh acls --list --topic e2e-acl-deny
+            check:
+              ($error): ~
+              (contains($stdout, 'principal=User:e2e-acl-deny, host=*, operation=READ, permissionType=DENY')): true
+              (contains($stdout, 'permissionType=ALLOW')): false
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              name: e2e-acl-deny
+        - script:
+            content: ../../kafka.sh acls --list --topic e2e-acl-deny
+            check:
+              ($error): ~
+              (contains($stdout, 'User:e2e-acl-deny')): false

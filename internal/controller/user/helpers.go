@@ -37,6 +37,7 @@ const (
 	ErrNotUser    = "managed resource is not a User custom resource"
 
 	ErrGetPasswordSecret      = "cannot get password secret"
+	ErrGetConnectionSecret    = "cannot get connection secret"
 	ErrEmptyPasswordSecretKey = "password secret key is missing or empty"
 	ErrUpsertUser             = "cannot upsert Kafka user"
 	ErrDeleteUser             = "cannot delete Kafka user"

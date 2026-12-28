@@ -1,0 +1,99 @@
+# Kafka accepts these values only to search for ACLs, so the CRD must reject them.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: acl-rejected-values
+spec:
+  steps:
+    - name: any-resource-type
+      try:
+        - apply:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl-rejected
+              spec:
+                forProvider:
+                  resourceName: e2e-acl-rejected
+                  resourceType: Any
+                  resourcePrincipal: User:e2e-acl-rejected
+                  resourceHost: "*"
+                  resourceOperation: Read
+                  resourcePermissionType: Allow
+                  resourcePatternTypeFilter: Literal
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+            expect:
+              - check:
+                  "(contains($error, 'spec.forProvider.resourceType: Unsupported value'))": true
+    - name: unknown-operation
+      try:
+        - apply:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl-rejected
+              spec:
+                forProvider:
+                  resourceName: e2e-acl-rejected
+                  resourceType: Topic
+                  resourcePrincipal: User:e2e-acl-rejected
+                  resourceHost: "*"
+                  resourceOperation: Unknown
+                  resourcePermissionType: Allow
+                  resourcePatternTypeFilter: Literal
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+            expect:
+              - check:
+                  "(contains($error, 'spec.forProvider.resourceOperation: Unsupported value'))": true
+    - name: any-permission-type
+      try:
+        - apply:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl-rejected
+              spec:
+                forProvider:
+                  resourceName: e2e-acl-rejected
+                  resourceType: Topic
+                  resourcePrincipal: User:e2e-acl-rejected
+                  resourceHost: "*"
+                  resourceOperation: Read
+                  resourcePermissionType: Any
+                  resourcePatternTypeFilter: Literal
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+            expect:
+              - check:
+                  "(contains($error, 'spec.forProvider.resourcePermissionType: Unsupported value'))": true
+    - name: match-pattern
+      try:
+        - apply:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl-rejected
+              spec:
+                forProvider:
+                  resourceName: e2e-acl-rejected
+                  resourceType: Topic
+                  resourcePrincipal: User:e2e-acl-rejected
+                  resourceHost: "*"
+                  resourceOperation: Read
+                  resourcePermissionType: Allow
+                  resourcePatternTypeFilter: Match
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+            expect:
+              - check:
+                  "(contains($error, 'spec.forProvider.resourcePatternTypeFilter: Unsupported value'))": true

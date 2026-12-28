@@ -14,9 +14,11 @@ import (
 	"github.com/crossplane-contrib/provider-kafka/internal/clients/kafka"
 )
 
-// adminClient is the subset of kadm.Client methods used by this package.
+const errFilterOnly = "resourceType, resourceOperation and resourcePatternTypeFilter must name a single ACL: Any, Match and Unknown are not supported"
+
+// AdminClient is the subset of kadm.Client methods used by this package.
 // *kadm.Client satisfies this interface without any changes to callers.
-type adminClient interface {
+type AdminClient interface {
 	CreateACLs(ctx context.Context, b *kadm.ACLBuilder) (kadm.CreateACLsResults, error)
 	DeleteACLs(ctx context.Context, b *kadm.ACLBuilder) (kadm.DeleteACLsResults, error)
 	DescribeACLs(ctx context.Context, b *kadm.ACLBuilder) (kadm.DescribeACLsResults, error)
@@ -34,8 +36,21 @@ type AccessControlList struct {
 	ResourcePatternTypeFilter string `json:"ResourcePatternTypeFilter"`
 }
 
+// filterOnly reports whether the ACL has values that Kafka accepts only to search for ACLs, never to create one.
+// They can match several ACLs, so using them to delete would remove ACLs this resource does not own.
+// The CRD rejects them, but resources stored before it did can still hold them.
+func filterOnly(a *AccessControlList) bool {
+	return a.ResourceType == kafka.ACLResourceTypeAny || a.ResourceType == kafka.ACLResourceTypeUnknown ||
+		a.ResourceOperation == kafka.ACLOperationAny || a.ResourceOperation == kafka.ACLOperationUnknown ||
+		a.ResourcePatternTypeFilter == kafka.ACLPatternTypeAny || a.ResourcePatternTypeFilter == kafka.ACLPatternTypeMatch
+}
+
 // buildACLBuilder constructs an ACLBuilder from an AccessControlList.
 func buildACLBuilder(accessControlList *AccessControlList) (*kadm.ACLBuilder, error) {
+	if filterOnly(accessControlList) {
+		return nil, errors.New(errFilterOnly)
+	}
+
 	o, err := kmsg.ParseACLOperation(strings.ToLower(accessControlList.ResourceOperation))
 	if err != nil {
 		return nil, fmt.Errorf("did not return ACL Operation: %w", err)
@@ -46,8 +61,13 @@ func buildACLBuilder(accessControlList *AccessControlList) (*kadm.ACLBuilder, er
 		return nil, fmt.Errorf("did not return parsing of ACL pattern: %w", err)
 	}
 
-	b := kadm.ACLBuilder{}
-	ab := b.Allow(accessControlList.ResourcePrincipal).AllowHosts(accessControlList.ResourceHost).Operations(o).ResourcePatternType(rpt)
+	ab := kadm.NewACLs().Operations(o).ResourcePatternType(rpt)
+	if accessControlList.ResourcePermissionType == kafka.ACLPermissionTypeDeny {
+		ab = ab.Deny(accessControlList.ResourcePrincipal).DenyHosts(accessControlList.ResourceHost)
+	} else {
+		// Resources stored before the CRD rejected Any and Unknown can still hold them, and they created an Allow ACL.
+		ab = ab.Allow(accessControlList.ResourcePrincipal).AllowHosts(accessControlList.ResourceHost)
+	}
 
 	switch accessControlList.ResourceType {
 	case kafka.ACLResourceTypeTopic:
@@ -58,15 +78,18 @@ func buildACLBuilder(accessControlList *AccessControlList) (*kadm.ACLBuilder, er
 		ab = ab.TransactionalIDs(accessControlList.ResourceName)
 	case kafka.ACLResourceTypeCluster:
 		ab = ab.Clusters()
-	case kafka.ACLResourceTypeAny:
-		ab = ab.AnyResource(accessControlList.ResourceName)
 	}
 
 	return ab, nil
 }
 
 // List lists all the ACLs in Kafka
-func List(ctx context.Context, cl adminClient, accessControlList *AccessControlList) (*AccessControlList, error) {
+func List(ctx context.Context, cl AdminClient, accessControlList *AccessControlList) (*AccessControlList, error) {
+	// Kafka never creates such an ACL. Reporting it as missing lets the resource be deleted without touching Kafka.
+	if filterOnly(accessControlList) {
+		return nil, nil
+	}
+
 	ab, err := buildACLBuilder(accessControlList)
 	if err != nil {
 		return nil, err
@@ -91,7 +114,7 @@ func List(ctx context.Context, cl adminClient, accessControlList *AccessControlL
 }
 
 // Create creates an ACL from the Kafka side
-func Create(ctx context.Context, cl adminClient, accessControlList *AccessControlList) error {
+func Create(ctx context.Context, cl AdminClient, accessControlList *AccessControlList) error {
 	ab, err := buildACLBuilder(accessControlList)
 	if err != nil {
 		return err
@@ -115,7 +138,7 @@ func Create(ctx context.Context, cl adminClient, accessControlList *AccessContro
 }
 
 // Delete deletes an ACL from the Kafka side
-func Delete(ctx context.Context, cl adminClient, accessControlList *AccessControlList) error {
+func Delete(ctx context.Context, cl AdminClient, accessControlList *AccessControlList) error {
 	ab, err := buildACLBuilder(accessControlList)
 	if err != nil {
 		return err
@@ -153,40 +176,23 @@ func ConvertFromJSON(extname string) (*AccessControlList, error) {
 	return &acl, nil
 }
 
-// Diff performs a Diff of and existing and observed ACL and provides
-// the User with an error string and the difference if one is found
-func Diff(existing AccessControlList, observed AccessControlList) []string {
-	diff := make([]string, 0)
-	if existing.ResourceType != observed.ResourceType {
-		str := "Resource Type has been updated, which is not allowed."
-		diff = append(diff, str)
-	}
-	if existing.ResourcePrincipal != observed.ResourcePrincipal {
-		str := "Resource Principal has been updated, which is not allowed."
-		diff = append(diff, str)
-	}
-	if existing.ResourceHost != observed.ResourceHost {
-		str := "Resource Host has been updated, which is not allowed."
-		diff = append(diff, str)
-	}
-	if existing.ResourceOperation != observed.ResourceOperation {
-		str := "Resource Operation has been updated, which is not allowed."
-		diff = append(diff, str)
-	}
-	if existing.ResourcePermissionType != observed.ResourcePermissionType {
-		str := "Resource Permission Type has been updated, which is not allowed."
-		diff = append(diff, str)
-	}
-	if existing.ResourcePatternTypeFilter != observed.ResourcePatternTypeFilter {
-		str := "Resource Pattern Type Filter has been updated, which is not allowed."
-		diff = append(diff, str)
-	}
-	return diff
-}
-
 // CompareAcls performs an observed to incoming ACL comparison
 func CompareAcls(extname AccessControlList, observed AccessControlList) bool {
 	return extname == observed
+}
+
+// SameInKafka reports whether a and b describe the same ACL in Kafka, even if their fields differ:
+// every permission except Deny creates an Allow ACL, and Kafka has a single Cluster resource, so its name is ignored.
+func SameInKafka(a, b AccessControlList) bool {
+	for _, acl := range []*AccessControlList{&a, &b} {
+		if acl.ResourcePermissionType != kafka.ACLPermissionTypeDeny {
+			acl.ResourcePermissionType = kafka.ACLPermissionTypeAllow
+		}
+		if acl.ResourceType == kafka.ACLResourceTypeCluster {
+			acl.ResourceName = ""
+		}
+	}
+	return a == b
 }
 
 // Generate is used to convert Crossplane AccessControlListParameters to Kafka's AccessControlList.

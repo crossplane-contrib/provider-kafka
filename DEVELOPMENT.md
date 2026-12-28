@@ -162,6 +162,15 @@ kind cluster:
 make local-deploy
 ```
 
+Do the same, add a Kafka cluster and run the [chainsaw](https://kyverno.github.io/chainsaw/) end-to-end tests in
+`e2e/tests`:
+
+```console
+make e2e
+```
+
+Once that is up, `make e2e.run` runs only the tests.
+
 Build package:
 
 ```console

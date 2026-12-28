@@ -76,7 +76,10 @@ spec:
                   config:
                     additionalProperties:
                       type: string
-                    description: Config is an optional map of string key/ value pairs.
+                    description: |-
+                      Config is an optional map of string key/ value pairs.
+                      Removing a key resets it to the broker default. Keys never set here are left alone.
+                      Lowering retention.ms or retention.bytes, or removing them when the broker default is lower, deletes data.
                     type: object
                   partitions:
                     description: Partitions defines the number of partitions the topic
@@ -191,6 +194,13 @@ spec:
                     type: object
                   id:
                     type: string
+                  managedConfigKeys:
+                    description: |-
+                      ManagedConfigKeys are the config keys the provider applied from the spec.
+                      A key removed from the spec stays here until Kafka no longer overrides it.
+                    items:
+                      type: string
+                    type: array
                   partitions:
                     description: Partitions is the observed number of partitions for
                       the topic.
