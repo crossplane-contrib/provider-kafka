@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -147,6 +148,37 @@ func TestNewAdminClient_ZeroDialTimeout(t *testing.T) {
 	// Should not error on validation; zero should be treated as "use default"
 	_, err := NewAdminClient(ctx, data, nil)
 	require.NoError(t, err, "expected no error for zero DialTimeoutSeconds (should use default)")
+}
+
+// TestNewAdminClient_ConnectionTimeout checks which timeout applies to the connection.
+// Nothing listens on the port, so the dial is refused unless the 1ns default stops it first.
+// franz-go returns a refused dial, but retries one that timed out until the context ends.
+func TestNewAdminClient_ConnectionTimeout(t *testing.T) {
+	previous := BrokerConnectionTimeout
+	BrokerConnectionTimeout = time.Nanosecond
+	t.Cleanup(func() { BrokerConnectionTimeout = previous })
+
+	for name, tc := range map[string]struct {
+		creds       string
+		wantTimeout bool
+	}{
+		"Plaintext":          {`{"brokers":["127.0.0.1:1"]}`, true},
+		"TLS":                {`{"brokers":["127.0.0.1:1"],"tls":{}}`, true},
+		"DialTimeoutSeconds": {`{"brokers":["127.0.0.1:1"],"tls":{"dialTimeoutSeconds":5}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, err := NewAdminClient(context.Background(), []byte(tc.creds), nil)
+			require.NoError(t, err)
+			defer client.Close()
+
+			err = listTopics(client)
+			if tc.wantTimeout {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				return
+			}
+			require.ErrorIs(t, err, syscall.ECONNREFUSED)
+		})
+	}
 }
 
 // generateTestCertificate generates a self-signed certificate and key pair for testing

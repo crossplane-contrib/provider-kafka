@@ -81,7 +81,7 @@ type TLS struct {
 	ClientSessionCacheCapacity int      `json:"clientSessionCacheCapacity,omitempty"`
 	CurvePreferences           []string `json:"curvePreferences,omitempty"`
 	// DialTimeoutSeconds specifies the timeout for establishing TLS connections. Must be >= 0 (negative values rejected).
-	// 0 uses the default (10 seconds).
+	// 0 uses --broker-connection-timeout.
 	DialTimeoutSeconds          int      `json:"dialTimeoutSeconds,omitempty"`
 	DynamicRecordSizingDisabled bool     `json:"dynamicRecordSizingDisabled,omitempty"`
 	InsecureSkipVerify          bool     `json:"insecureSkipVerify"`
