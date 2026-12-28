@@ -160,6 +160,10 @@ func TestDesiredMechanisms(t *testing.T) {
 			mechanisms: []commonv1alpha1.Mechanism{mechanismSHA256},
 			want:       []string{mechanismSHA256},
 		},
+		"DuplicateMechanisms": {
+			mechanisms: []commonv1alpha1.Mechanism{mechanismSHA512, mechanismSHA256, mechanismSHA512},
+			want:       []string{mechanismSHA256, mechanismSHA512},
+		},
 		"DefaultMechanism": {
 			mechanisms: nil,
 			want:       []string{mechanismSHA512},
@@ -389,6 +393,22 @@ func TestPasswordRotation(t *testing.T) {
 	observe(false, "")
 	update("other")
 	observe(true, "other")
+}
+
+// TestObserveDuplicateMechanisms checks that a mechanism listed twice does not keep the user out of date.
+func TestObserveDuplicateMechanisms(t *testing.T) {
+	t.Parallel()
+
+	e := &External{kafkaClient: &fakeScramClient{described: kadm.DescribedUserSCRAMs{
+		"alice": {User: "alice", CredInfos: []kadm.CredInfo{{Mechanism: kadm.ScramSha512, Iterations: 4096}}},
+	}}}
+	cr := &v1alpha1.User{}
+	meta.SetExternalName(cr, "alice")
+	cr.Spec.ForProvider.Mechanisms = []commonv1alpha1.Mechanism{mechanismSHA512, mechanismSHA512}
+
+	obs, err := e.Observe(context.Background(), cr)
+	require.NoError(t, err)
+	assert.True(t, obs.ResourceUpToDate)
 }
 
 // TestConnectionSecretReadErrorKeepsPassword checks that a failed read of the connection Secret
