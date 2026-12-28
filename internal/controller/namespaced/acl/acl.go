@@ -73,5 +73,5 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (managed.E
 	if err != nil {
 		return nil, err
 	}
-	return aclhelpers.NewExternal(svc, release), nil
+	return aclhelpers.NewExternal(svc, c.kube, release), nil
 }

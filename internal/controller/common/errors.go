@@ -27,5 +27,4 @@ const (
 	ErrNotTopic             = "managed resource is not a Topic custom resource"
 	ErrNotAccessControlList = "managed resource is not an AccessControlList custom resource"
 	ErrListACL              = "cannot List ACLs"
-	ErrUpdateNotSupported   = "updates are not supported"
 )

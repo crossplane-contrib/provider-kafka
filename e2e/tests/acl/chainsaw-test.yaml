@@ -44,8 +44,8 @@ spec:
             check:
               ($error): ~
               (contains($stdout, 'principal=User:e2e-acl, host=*, operation=READ, permissionType=ALLOW')): true
-    # Kafka cannot edit an ACL. If the edit went through, the delete below would leave the original one in Kafka.
-    - name: reject-edit
+    # Kafka cannot edit an ACL, so the provider must create the new one and delete the old one.
+    - name: edit
       try:
         - patch:
             resource:
@@ -56,9 +56,23 @@ spec:
               spec:
                 forProvider:
                   resourceOperation: Write
-            expect:
-              - check:
-                  (contains($error, 'an AccessControlList cannot be changed')): true
+        - assert:
+            resource:
+              apiVersion: acl.kafka.m.crossplane.io/v1alpha1
+              kind: AccessControlList
+              metadata:
+                name: e2e-acl
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  resourceOperation: Write
+        - script:
+            content: ../../kafka.sh acls --list --topic e2e-acl
+            check:
+              ($error): ~
+              (contains($stdout, 'operation=WRITE')): true
+              (contains($stdout, 'operation=READ')): false
     - name: delete
       try:
         - delete:
