@@ -38,7 +38,7 @@ The `tls` block also accepts these optional fields:
   so TLS 1.3 names are rejected, and the list must be empty when `minVersion` is `TLS13`.
 - `curvePreferences`: any of `P256`, `P384`, `P521`, `X25519`.
 - `serverName`: overrides the hostname used for certificate verification (SNI).
-- `dialTimeoutSeconds`: connection timeout, default `10`.
+- `dialTimeoutSeconds`: connection timeout, overrides `--broker-connection-timeout`.
 - `clientSessionCacheCapacity`: size of the TLS session cache; `0` (default) disables it.
 - `sessionTicketsDisabled`, `dynamicRecordSizingDisabled`, `nextProtos`: passed through to Go's `tls.Config`.
 
@@ -148,6 +148,9 @@ and closes it after `--client-idle-timeout` (env `CLIENT_IDLE_TIMEOUT`, default 
 When a TLS Secret or CA file that the credentials reference changes, the next reconcile builds a new client
 with the new certificates. To detect the change, every reconcile reads the referenced TLS Secrets;
 with `--enable-secret-cache=false` each of those reads is a request to the API server.
+
+**Broker connection timeout**: `--broker-connection-timeout` (default `10s`) limits how long connecting to a broker may take,
+with or without TLS. `tls.dialTimeoutSeconds` in the provider secret overrides it for that cluster.
 
 **Reconcile rate and concurrency**: `--max-reconcile-rate` (default `10`) caps reconciles per second across all controllers,
 with bursts of up to 10 times that rate. Each reconcile waits for its turn before it runs,

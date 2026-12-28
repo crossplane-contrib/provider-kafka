@@ -19,6 +19,7 @@ func TestFlagsValidate(t *testing.T) {
 		"ZeroReconcileRate":       {args: []string{"--max-reconcile-rate=0"}, wantErr: "--max-reconcile-rate must be positive"},
 		"NegativeConcurrency":     {args: []string{"--max-concurrent-reconciles=-1"}, wantErr: "--max-concurrent-reconciles must be positive"},
 		"ZeroClientIdleTimeout":   {args: []string{"--client-idle-timeout=0s"}, wantErr: "--client-idle-timeout must be positive"},
+		"ZeroConnectionTimeout":   {args: []string{"--broker-connection-timeout=0s"}, wantErr: "--broker-connection-timeout must be positive"},
 		"IndependentRateAndLimit": {args: []string{"--max-reconcile-rate=5", "--max-concurrent-reconciles=20"}},
 	}
 	for name, tc := range cases {

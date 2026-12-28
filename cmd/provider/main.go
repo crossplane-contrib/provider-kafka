@@ -80,7 +80,7 @@ type flags struct {
 	EnableChangeLogs         bool   `help:"Enable support for capturing change logs during reconciliation." default:"false" env:"ENABLE_CHANGE_LOGS"`
 	ChangelogsSocketPath     string `help:"Path for changelogs socket (if enabled)" default:"/var/run/changelogs/changelogs.sock" env:"CHANGELOGS_SOCKET_PATH"`
 
-	BrokerConnectionTimeout time.Duration `help:"Timeout for establishing connection to Kafka brokers" default:"30s"`
+	BrokerConnectionTimeout time.Duration `help:"Timeout for establishing connection to Kafka brokers. tls.dialTimeoutSeconds in the provider secret overrides it." default:"10s"`
 	ClientIdleTimeout       time.Duration `help:"How long a cached Kafka or Kafka Connect client may stay unused before it is closed." default:"10m" env:"CLIENT_IDLE_TIMEOUT"`
 	EnableSecretCache       bool          `help:"Enable caching of Secret objects. When true, Secrets are served from the informer cache instead of direct API calls. This reduces API server load but increases memory usage." default:"true" env:"ENABLE_SECRET_CACHE"`
 }
@@ -94,6 +94,8 @@ func (f flags) Validate() error {
 		return fmt.Errorf("--max-concurrent-reconciles must be positive, got %d", f.MaxConcurrentReconciles)
 	case f.ClientIdleTimeout <= 0:
 		return fmt.Errorf("--client-idle-timeout must be positive, got %s", f.ClientIdleTimeout)
+	case f.BrokerConnectionTimeout <= 0:
+		return fmt.Errorf("--broker-connection-timeout must be positive, got %s", f.BrokerConnectionTimeout)
 	}
 	return nil
 }
@@ -120,6 +122,7 @@ func main() {
 	ctx.Bind(log)
 
 	kafka.ClientIdleTimeout = cli.ClientIdleTimeout
+	kafka.BrokerConnectionTimeout = cli.BrokerConnectionTimeout
 
 	cfg, err := ctrl.GetConfig()
 	ctx.FatalIfErrorf(err, "Cannot get API server rest config")

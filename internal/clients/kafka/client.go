@@ -33,6 +33,10 @@ import (
 // Set before starting controllers; defaults to LogLevelWarn.
 var LogLevel = kgo.LogLevelWarn
 
+// BrokerConnectionTimeout is how long a connection attempt to a broker may take, unless tls.dialTimeoutSeconds is set.
+// Set from --broker-connection-timeout.
+var BrokerConnectionTimeout = 10 * time.Second
+
 // NewAdminClient creates a new AdminClient with supplied credentials
 func NewAdminClient(ctx context.Context, data []byte, kube client.Client) (*kadm.Client, error) { // nolint: gocyclo
 	kc := Config{}
@@ -95,18 +99,13 @@ func NewAdminClient(ctx context.Context, data []byte, kube client.Client) (*kadm
 		opts = append(opts, kgo.SASL(mechanism))
 	}
 
-	// Determine dial timeout and whether TLS is needed
-	dialTimeout := defaultTLSDialTimeoutSeconds
+	dialTimeout := BrokerConnectionTimeout
 	if kc.TLS != nil && kc.TLS.DialTimeoutSeconds > 0 {
-		dialTimeout = kc.TLS.DialTimeoutSeconds
+		dialTimeout = time.Duration(kc.TLS.DialTimeoutSeconds) * time.Second
 	}
+	opts = append(opts, kgo.DialTimeout(dialTimeout))
 
 	isAwsMskIam := kc.SASL != nil && strings.EqualFold(kc.SASL.Mechanism, "aws-msk-iam")
-
-	// Set dial timeout if TLS or AWS-MSK-IAM (which requires TLS)
-	if kc.TLS != nil || isAwsMskIam {
-		opts = append(opts, kgo.DialTimeout(time.Duration(dialTimeout)*time.Second))
-	}
 
 	// Configure TLS
 	if kc.TLS != nil {

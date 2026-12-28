@@ -35,7 +35,6 @@ const (
 	defaultCACertificateField         = "ca.crt"
 	defaultClientCertificateKeyField  = "tls.key"
 	defaultClientCertificateCertField = "tls.crt"
-	defaultTLSDialTimeoutSeconds      = 10
 
 	tlsVersion12 = "TLS12"
 	tlsVersion13 = "TLS13"
