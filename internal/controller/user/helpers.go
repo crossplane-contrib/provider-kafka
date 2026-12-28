@@ -19,6 +19,7 @@ package user
 import (
 	"crypto/rand"
 	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
@@ -44,7 +45,8 @@ const (
 	ErrObserveUser            = "cannot observe Kafka user"
 )
 
-// DesiredMechanisms returns the mechanisms from spec, defaulting to SCRAM-SHA-512.
+// DesiredMechanisms returns the mechanisms from spec, sorted and without duplicates, defaulting to SCRAM-SHA-512.
+// Kafka keeps one credential per mechanism, so a duplicate would never match what it reports.
 func DesiredMechanisms(mechanisms []commonv1alpha1.Mechanism) []string {
 	if len(mechanisms) == 0 {
 		return []string{"SCRAM-SHA-512"}
@@ -53,7 +55,8 @@ func DesiredMechanisms(mechanisms []commonv1alpha1.Mechanism) []string {
 	for i, m := range mechanisms {
 		mechs[i] = string(m)
 	}
-	return mechs
+	slices.Sort(mechs)
+	return slices.Compact(mechs)
 }
 
 // ConnectionDetails assembles the managed resource connection detail map.
