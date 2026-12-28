@@ -58,8 +58,9 @@ spec:
               AccessControlList
             properties:
               forProvider:
-                description: AccessControlListParameters are the configurable fields
-                  of a AccessControlList.
+                description: |-
+                  AccessControlListParameters are the configurable fields of a AccessControlList.
+                  They cannot change after creation, because Kafka has no way to edit an ACL.
                 properties:
                   resourceHost:
                     description: ResourceHost is the Host from which principal listed
@@ -124,6 +125,10 @@ spec:
                 - resourcePrincipal
                 - resourceType
                 type: object
+                x-kubernetes-validations:
+                - message: an AccessControlList cannot be changed, delete it and create
+                    a new one
+                  rule: self == oldSelf
               managementPolicies:
                 default:
                 - '*'

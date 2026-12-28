@@ -77,6 +77,9 @@ spec:
       key: password
 ```
 
+To rotate the password, change it in that Secret. The provider sets it in Kafka on the
+next poll, then updates the output Secret.
+
 The output Secret contains:
 
 | Key | Value |

@@ -163,6 +163,26 @@ spec:
                     items:
                       type: string
                     type: array
+                  passwordSecret:
+                    description: |-
+                      PasswordSecret identifies the Secret version that the password in Kafka was last set from.
+                      It is empty when the provider generated the password or has not set it.
+                    properties:
+                      key:
+                        description: Key is the key within the Secret's data map.
+                        type: string
+                      resourceVersion:
+                        description: ResourceVersion is the resourceVersion of the
+                          Secret.
+                        type: string
+                      uid:
+                        description: UID is the UID of the Secret.
+                        type: string
+                    required:
+                    - key
+                    - resourceVersion
+                    - uid
+                    type: object
                 type: object
               conditions:
                 description: Conditions of the resource.

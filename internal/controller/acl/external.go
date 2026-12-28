@@ -28,7 +28,6 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
-	"github.com/twmb/franz-go/pkg/kadm"
 
 	commonv1alpha1 "github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
 	kafkaacl "github.com/crossplane-contrib/provider-kafka/internal/clients/kafka/acl"
@@ -44,12 +43,12 @@ type Resource interface {
 
 // External observes, creates and deletes a Kafka ACL.
 type External struct {
-	kafkaClient *kadm.Client
+	kafkaClient kafkaacl.AdminClient
 	release     func()
 }
 
 // NewExternal returns an External that uses cl and calls release on Disconnect.
-func NewExternal(cl *kadm.Client, release func()) *External {
+func NewExternal(cl kafkaacl.AdminClient, release func()) *External {
 	return &External{kafkaClient: cl, release: release}
 }
 
@@ -86,7 +85,9 @@ func (e *External) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 	compare := kafkaacl.CompareAcls(*extName, *generated)
 	diff := kafkaacl.Diff(*extName, *generated)
 
-	if !compare {
+	// The CRD rejects edits, but a resource edited before it did no longer matches its ACL.
+	// It must still be possible to delete it.
+	if !compare && !meta.WasDeleted(cr) {
 		err := strings.Join(diff, " ")
 		return managed.ExternalObservation{
 			ResourceExists:   true,
@@ -143,7 +144,7 @@ func (e *External) Update(_ context.Context, _ resource.Managed) (managed.Extern
 	return managed.ExternalUpdate{}, errors.New(common.ErrUpdateNotSupported)
 }
 
-// Delete deletes the ACL.
+// Delete deletes the ACL stored in the external name, which is the one Create made even if the spec changed since.
 func (e *External) Delete(ctx context.Context, mg resource.Managed) (managed.ExternalDelete, error) {
 	cr, ok := mg.(Resource)
 	if !ok {
@@ -151,5 +152,9 @@ func (e *External) Delete(ctx context.Context, mg resource.Managed) (managed.Ext
 	}
 	cr.SetConditions(xpv2.Deleting())
 
-	return managed.ExternalDelete{}, kafkaacl.Delete(ctx, e.kafkaClient, kafkaacl.Generate(cr.GetACLParameters()))
+	acl, err := kafkaacl.ConvertFromJSON(meta.GetExternalName(cr))
+	if err != nil {
+		return managed.ExternalDelete{}, fmt.Errorf("could not convert external name from JSON: %w", err)
+	}
+	return managed.ExternalDelete{}, kafkaacl.Delete(ctx, e.kafkaClient, acl)
 }

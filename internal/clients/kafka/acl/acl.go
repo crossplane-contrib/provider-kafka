@@ -16,9 +16,9 @@ import (
 
 const errFilterOnly = "resourceType, resourceOperation and resourcePatternTypeFilter must name a single ACL: Any, Match and Unknown are not supported"
 
-// adminClient is the subset of kadm.Client methods used by this package.
+// AdminClient is the subset of kadm.Client methods used by this package.
 // *kadm.Client satisfies this interface without any changes to callers.
-type adminClient interface {
+type AdminClient interface {
 	CreateACLs(ctx context.Context, b *kadm.ACLBuilder) (kadm.CreateACLsResults, error)
 	DeleteACLs(ctx context.Context, b *kadm.ACLBuilder) (kadm.DeleteACLsResults, error)
 	DescribeACLs(ctx context.Context, b *kadm.ACLBuilder) (kadm.DescribeACLsResults, error)
@@ -84,7 +84,7 @@ func buildACLBuilder(accessControlList *AccessControlList) (*kadm.ACLBuilder, er
 }
 
 // List lists all the ACLs in Kafka
-func List(ctx context.Context, cl adminClient, accessControlList *AccessControlList) (*AccessControlList, error) {
+func List(ctx context.Context, cl AdminClient, accessControlList *AccessControlList) (*AccessControlList, error) {
 	// Kafka never creates such an ACL. Reporting it as missing lets the resource be deleted without touching Kafka.
 	if filterOnly(accessControlList) {
 		return nil, nil
@@ -114,7 +114,7 @@ func List(ctx context.Context, cl adminClient, accessControlList *AccessControlL
 }
 
 // Create creates an ACL from the Kafka side
-func Create(ctx context.Context, cl adminClient, accessControlList *AccessControlList) error {
+func Create(ctx context.Context, cl AdminClient, accessControlList *AccessControlList) error {
 	ab, err := buildACLBuilder(accessControlList)
 	if err != nil {
 		return err
@@ -138,7 +138,7 @@ func Create(ctx context.Context, cl adminClient, accessControlList *AccessContro
 }
 
 // Delete deletes an ACL from the Kafka side
-func Delete(ctx context.Context, cl adminClient, accessControlList *AccessControlList) error {
+func Delete(ctx context.Context, cl AdminClient, accessControlList *AccessControlList) error {
 	ab, err := buildACLBuilder(accessControlList)
 	if err != nil {
 		return err

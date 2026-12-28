@@ -1,0 +1,106 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: topic-unsupported-changes
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-unsupported
+              spec:
+                forProvider:
+                  replicationFactor: 1
+                  partitions: 2
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert: &synced
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-unsupported
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  partitions: 2
+                  replicationFactor: 1
+    - name: lower-partitions
+      try:
+        - patch:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-unsupported
+              spec:
+                forProvider:
+                  partitions: 1
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-unsupported
+              status:
+                # A Synced condition without this message is filtered out, which leaves an empty list.
+                (conditions[?type == 'Synced' && contains(message || '', 'cannot decrease topic partitions from 2 to 1')].status): ["False"]
+                atProvider:
+                  partitions: 2
+                  replicationFactor: 1
+        - patch:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-unsupported
+              spec:
+                forProvider:
+                  partitions: 2
+        - assert: *synced
+    - name: change-replication-factor
+      try:
+        - patch:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-unsupported
+              spec:
+                forProvider:
+                  replicationFactor: 2
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-unsupported
+              status:
+                # A Synced condition without this message is filtered out, which leaves an empty list.
+                (conditions[?type == 'Synced' && contains(message || '', 'cannot change replication factor from 1 to 2')].status): ["False"]
+                atProvider:
+                  partitions: 2
+                  replicationFactor: 1
+        - patch:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-unsupported
+              spec:
+                forProvider:
+                  replicationFactor: 1
+        - assert: *synced
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              name: e2e-topic-unsupported

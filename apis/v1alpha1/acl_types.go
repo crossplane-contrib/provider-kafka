@@ -13,6 +13,8 @@ type AccessControlListObservation struct {
 }
 
 // AccessControlListParameters are the configurable fields of a AccessControlList.
+// They cannot change after creation, because Kafka has no way to edit an ACL.
+// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="an AccessControlList cannot be changed, delete it and create a new one"
 type AccessControlListParameters struct {
 	// ResourceName is the name of the resource.
 	ResourceName string `json:"resourceName"`

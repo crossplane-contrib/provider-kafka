@@ -20,12 +20,18 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource/fake"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/twmb/franz-go/pkg/kadm"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/crossplane-contrib/provider-kafka/apis/cluster/acl/v1alpha1"
 	common "github.com/crossplane-contrib/provider-kafka/apis/v1alpha1"
@@ -127,4 +133,59 @@ func TestPopulateACLAtProvider(t *testing.T) {
 			}
 		})
 	}
+}
+
+// fakeACLClient answers every describe with one ACL and records the deletes.
+type fakeACLClient struct {
+	aclclient.AdminClient
+	deleted []*kadm.ACLBuilder
+}
+
+func (f *fakeACLClient) DescribeACLs(context.Context, *kadm.ACLBuilder) (kadm.DescribeACLsResults, error) {
+	return kadm.DescribeACLsResults{{Described: kadm.DescribedACLs{{}}}}, nil
+}
+
+func (f *fakeACLClient) DeleteACLs(_ context.Context, b *kadm.ACLBuilder) (kadm.DeleteACLsResults, error) {
+	f.deleted = append(f.deleted, b)
+	return nil, nil
+}
+
+// TestDeleteAfterEdit checks that a resource whose spec no longer matches its ACL can be deleted,
+// and that this deletes the ACL it created.
+func TestDeleteAfterEdit(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	cr := &v1alpha1.AccessControlList{}
+	cr.Spec.ForProvider = common.AccessControlListParameters{
+		ResourceName:              "my-topic",
+		ResourceType:              "Topic",
+		ResourcePrincipal:         "User:alice",
+		ResourceHost:              "*",
+		ResourceOperation:         "Read",
+		ResourcePermissionType:    "Allow",
+		ResourcePatternTypeFilter: "Literal",
+	}
+	extName, err := aclclient.ConvertToJSON(aclclient.Generate(&cr.Spec.ForProvider))
+	require.NoError(t, err)
+	meta.SetExternalName(cr, extName)
+	cr.Spec.ForProvider.ResourceOperation = "Write"
+
+	cl := &fakeACLClient{}
+	e := NewExternal(cl, nil)
+
+	_, err = e.Observe(ctx, cr)
+	require.ErrorContains(t, err, "Resource Operation has been updated")
+
+	now := metav1.NewTime(time.Now())
+	cr.SetDeletionTimestamp(&now)
+	obs, err := e.Observe(ctx, cr)
+	require.NoError(t, err)
+	assert.True(t, obs.ResourceExists)
+
+	_, err = e.Delete(ctx, cr)
+	require.NoError(t, err)
+	want := kadm.NewACLs().Operations(kadm.OpRead).ResourcePatternType(kadm.ACLPatternLiteral).
+		Allow("User:alice").AllowHosts("*").Topics("my-topic")
+	assert.Equal(t, []*kadm.ACLBuilder{want}, cl.deleted)
 }

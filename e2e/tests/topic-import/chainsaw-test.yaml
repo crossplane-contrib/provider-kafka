@@ -1,0 +1,65 @@
+# The spec differs from the topic on purpose: a provider that wrote anything would change the topic to match it.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: topic-import
+spec:
+  steps:
+    - name: create-topic-in-kafka
+      try:
+        - script:
+            content: >-
+              ../../kafka.sh topics --create --topic e2e-topic-import
+              --partitions 1 --replication-factor 1 --config retention.ms=172800000
+      cleanup:
+        - script:
+            content: ../../kafka.sh topics --delete --if-exists --topic e2e-topic-import
+    - name: observe
+      try:
+        - apply:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-import
+              spec:
+                managementPolicies:
+                  - Observe
+                forProvider:
+                  replicationFactor: 1
+                  partitions: 3
+                  config:
+                    retention.ms: "86400000"
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              metadata:
+                name: e2e-topic-import
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  partitions: 1
+                  config:
+                    retention.ms: "172800000"
+        # Longer than the poll interval, so the provider reconciles the topic again.
+        - sleep:
+            duration: 15s
+        - script: &unchanged
+            content: ../../kafka.sh topics --describe --topic e2e-topic-import
+            check:
+              ($error): ~
+              "(contains($stdout, 'PartitionCount: 1'))": true
+              (contains($stdout, 'retention.ms=172800000')): true
+    - name: delete-keeps-the-topic
+      try:
+        - delete:
+            ref:
+              apiVersion: topic.kafka.m.crossplane.io/v1alpha1
+              kind: Topic
+              name: e2e-topic-import
+        - script: *unchanged

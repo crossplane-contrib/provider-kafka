@@ -1,5 +1,7 @@
 package v1alpha1
 
+import "k8s.io/apimachinery/pkg/types"
+
 // Mechanism is a Kafka SCRAM mechanism name.
 // +kubebuilder:validation:Enum="SCRAM-SHA-256";"SCRAM-SHA-512"
 type Mechanism string
@@ -9,6 +11,20 @@ type UserObservation struct {
 	// Mechanisms lists the SCRAM mechanisms currently enrolled for this user in Kafka.
 	// +optional
 	Mechanisms []string `json:"mechanisms,omitempty"`
+	// PasswordSecret identifies the Secret version that the password in Kafka was last set from.
+	// It is empty when the provider generated the password or has not set it.
+	// +optional
+	PasswordSecret *PasswordSecretVersion `json:"passwordSecret,omitempty"`
+}
+
+// PasswordSecretVersion identifies a key in one version of a Secret.
+type PasswordSecretVersion struct {
+	// UID is the UID of the Secret.
+	UID types.UID `json:"uid"`
+	// Key is the key within the Secret's data map.
+	Key string `json:"key"`
+	// ResourceVersion is the resourceVersion of the Secret.
+	ResourceVersion string `json:"resourceVersion"`
 }
 
 // SecretKeySelector selects a key from a Kubernetes Secret.

@@ -1,0 +1,85 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: user-password-secret
+spec:
+  steps:
+    - name: create
+      try:
+        - apply:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: e2e-user-password
+              stringData:
+                password: first-password
+        - apply:
+            resource:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              metadata:
+                name: e2e-user-password
+              spec:
+                forProvider:
+                  mechanisms:
+                    - SCRAM-SHA-512
+                  passwordSecretRef:
+                    name: e2e-user-password
+                    key: password
+                writeConnectionSecretToRef:
+                  name: e2e-user-password-credentials
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              metadata:
+                name: e2e-user-password
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  passwordSecret:
+                    key: password
+        - script:
+            content: >-
+              KAFKA_USERNAME=e2e-user-password KAFKA_PASSWORD=first-password
+              ../../kafka.sh broker-api-versions >/dev/null
+    - name: rotate-password
+      try:
+        - patch:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: e2e-user-password
+              stringData:
+                password: second-password
+        - script:
+            timeout: 2m
+            content: |
+              login() { KAFKA_USERNAME=e2e-user-password KAFKA_PASSWORD=$1 ../../kafka.sh broker-api-versions >/dev/null; }
+              until login second-password; do sleep 2; done
+              if login first-password; then
+                echo "the old password still works"
+                exit 1
+              fi
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: e2e-user-password-credentials
+              data:
+                # second-password
+                password: c2Vjb25kLXBhc3N3b3Jk
+    - name: delete
+      try:
+        - delete:
+            ref:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              name: e2e-user-password
