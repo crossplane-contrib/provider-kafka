@@ -98,24 +98,27 @@ func (e *External) Observe(ctx context.Context, mg resource.Managed) (managed.Ex
 	cr.GetUserObservation().Mechanisms = mechs
 	cr.SetConditions(xpv2.Available())
 
-	// Kafka SCRAM API does not expose stored password hashes, so only mechanism
-	// changes are detectable. Changing passwordSecretRef alone won't trigger an
-	// Update. Bump the external-name annotation to force re-upsert.
 	obs := managed.ExternalObservation{
 		ResourceExists:   true,
 		ResourceUpToDate: kafkauser.IsUpToDate(mechs, DesiredMechanisms(cr.GetMechanisms())),
 	}
 
-	// When a passwordSecretRef is provided the password is known, so we can
-	// populate the connection Secret during Observe. This allows importing a
-	// pre-existing Kafka user into Crossplane management without triggering
-	// an unnecessary credential rotation.
 	if ref := cr.GetPasswordSecret(); ref != nil {
-		pw, err := e.readPassword(ctx, ref)
+		pw, version, err := e.readPassword(ctx, ref)
 		if err != nil {
 			return managed.ExternalObservation{}, err
 		}
-		obs.ConnectionDetails = ConnectionDetails(username, pw, e.brokers)
+
+		// Kafka does not expose the stored password, so compare the Secret it was last set from.
+		applied := cr.GetUserObservation().PasswordSecret
+		current := applied != nil && *applied == *version
+		obs.ResourceUpToDate = obs.ResourceUpToDate && current
+
+		// Without an applied version the user may be imported with the Observe policy, which never calls Update,
+		// so publish the password here. After a rotation, Update publishes it once Kafka has it.
+		if applied == nil || current {
+			obs.ConnectionDetails = ConnectionDetails(username, pw, e.brokers)
+		}
 	}
 
 	return obs, nil
@@ -129,7 +132,8 @@ func (e *External) Create(ctx context.Context, mg resource.Managed) (managed.Ext
 	}
 
 	username := meta.GetExternalName(cr)
-	password, err := e.resolvePassword(ctx, cr)
+	// The reconciler discards status changes made here, so the next Update records the Secret version.
+	password, _, err := e.resolvePassword(ctx, cr)
 	if err != nil {
 		return managed.ExternalCreation{}, err
 	}
@@ -151,7 +155,7 @@ func (e *External) Update(ctx context.Context, mg resource.Managed) (managed.Ext
 	}
 
 	username := meta.GetExternalName(cr)
-	password, err := e.resolvePassword(ctx, cr)
+	password, version, err := e.resolvePassword(ctx, cr)
 	if err != nil {
 		return managed.ExternalUpdate{}, err
 	}
@@ -160,6 +164,7 @@ func (e *External) Update(ctx context.Context, mg resource.Managed) (managed.Ext
 	if err := kafkauser.Upsert(ctx, e.kafkaClient, username, password, mechs); err != nil {
 		return managed.ExternalUpdate{}, fmt.Errorf("%s: %w", ErrUpsertUser, err)
 	}
+	cr.GetUserObservation().PasswordSecret = version
 
 	// Mechanisms dropped from the spec stay enrolled in Kafka unless deleted,
 	// which would leave the resource permanently not up to date.
@@ -198,7 +203,9 @@ func (e *External) Delete(ctx context.Context, mg resource.Managed) (managed.Ext
 //  1. PasswordSecretRef is set → read from that Secret
 //  2. Output Secret exists with a "password" key → reuse (preserves auto-generated password)
 //  3. Neither → generate a new random password
-func (e *External) resolvePassword(ctx context.Context, cr Resource) (string, error) {
+//
+// The Secret version is nil unless the password comes from PasswordSecretRef.
+func (e *External) resolvePassword(ctx context.Context, cr Resource) (string, *commonv1alpha1.PasswordSecretVersion, error) {
 	// Branch 1: explicit password secret reference
 	if ref := cr.GetPasswordSecret(); ref != nil {
 		return e.readPassword(ctx, ref)
@@ -210,28 +217,29 @@ func (e *External) resolvePassword(ctx context.Context, cr Resource) (string, er
 		// Any error other than NotFound (timeout, permissions): return it, so nothing is sent to Kafka
 		// and the reconcile retries. Generating a password here would replace the one in Kafka.
 		if err := e.kube.Get(ctx, *ref, s); err != nil && !kerrors.IsNotFound(err) {
-			return "", fmt.Errorf("%s: %w", ErrGetConnectionSecret, err)
+			return "", nil, fmt.Errorf("%s: %w", ErrGetConnectionSecret, err)
 		}
 		// The Secret has a password: reuse it.
 		if pw := s.Data[PasswordSecretKey]; len(pw) > 0 {
-			return string(pw), nil
+			return string(pw), nil, nil
 		}
 		// Secret not found (s is empty), or its password is missing or empty: fall through to branch 3.
 	}
 
 	// Branch 3: auto-generate
-	return GeneratePassword()
+	pw, err := GeneratePassword()
+	return pw, nil, err
 }
 
-// readPassword reads the password from the Secret key ref selects.
-func (e *External) readPassword(ctx context.Context, ref *commonv1alpha1.SecretKeySelector) (string, error) {
+// readPassword reads the password from the Secret key ref selects, and returns it with the version it was read from.
+func (e *External) readPassword(ctx context.Context, ref *commonv1alpha1.SecretKeySelector) (string, *commonv1alpha1.PasswordSecretVersion, error) {
 	s := &corev1.Secret{}
 	if err := e.kube.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}, s); err != nil {
-		return "", fmt.Errorf("%s: %w", ErrGetPasswordSecret, err)
+		return "", nil, fmt.Errorf("%s: %w", ErrGetPasswordSecret, err)
 	}
 	pw := s.Data[ref.Key]
 	if len(pw) == 0 {
-		return "", errors.New(ErrEmptyPasswordSecretKey)
+		return "", nil, errors.New(ErrEmptyPasswordSecretKey)
 	}
-	return string(pw), nil
+	return string(pw), &commonv1alpha1.PasswordSecretVersion{UID: s.UID, Key: ref.Key, ResourceVersion: s.ResourceVersion}, nil
 }

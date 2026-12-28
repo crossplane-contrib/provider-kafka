@@ -1,0 +1,81 @@
+# The provider always sets 4096 iterations, so 8192 shows that it never wrote the credentials.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: user-import
+spec:
+  steps:
+    - name: create-user-in-kafka
+      try:
+        - script:
+            content: >-
+              ../../kafka.sh configs --alter --entity-type users --entity-name e2e-user-import
+              --add-config 'SCRAM-SHA-512=[iterations=8192,password=existing-password]'
+      cleanup:
+        - script:
+            content: >-
+              ../../kafka.sh configs --alter --entity-type users --entity-name e2e-user-import
+              --delete-config SCRAM-SHA-512
+    - name: observe
+      try:
+        - apply:
+            resource:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: e2e-user-import
+              stringData:
+                password: existing-password
+        - apply:
+            resource:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              metadata:
+                name: e2e-user-import
+              spec:
+                managementPolicies:
+                  - Observe
+                forProvider:
+                  mechanisms:
+                    - SCRAM-SHA-512
+                  passwordSecretRef:
+                    name: e2e-user-import
+                    key: password
+                writeConnectionSecretToRef:
+                  name: e2e-user-import-credentials
+                providerConfigRef:
+                  name: e2e
+                  kind: ClusterProviderConfig
+        - assert:
+            resource:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              metadata:
+                name: e2e-user-import
+              status:
+                (conditions[?type == 'Ready'].status): ["True"]
+                (conditions[?type == 'Synced'].status): ["True"]
+                atProvider:
+                  mechanisms:
+                    - SCRAM-SHA-512
+        # Longer than the poll interval, so the provider reconciles the user again.
+        - sleep:
+            duration: 15s
+        - script: &unchanged
+            content: ../../kafka.sh configs --describe --entity-type users --entity-name e2e-user-import
+            check:
+              ($error): ~
+              (contains($stdout, 'SCRAM-SHA-512=iterations=8192')): true
+        - script:
+            content: |
+              set -eu
+              get() { kubectl -n "$NAMESPACE" get secret e2e-user-import-credentials -o jsonpath="{.data.$1}" | base64 -d; }
+              KAFKA_USERNAME=$(get username) KAFKA_PASSWORD=$(get password) ../../kafka.sh broker-api-versions >/dev/null
+    - name: delete-keeps-the-user
+      try:
+        - delete:
+            ref:
+              apiVersion: user.kafka.m.crossplane.io/v1alpha1
+              kind: User
+              name: e2e-user-import
+        - script: *unchanged

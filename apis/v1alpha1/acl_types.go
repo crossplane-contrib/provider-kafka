@@ -13,6 +13,7 @@ type AccessControlListObservation struct {
 }
 
 // AccessControlListParameters are the configurable fields of a AccessControlList.
+// Kafka cannot edit an ACL, so changing them creates a new ACL and then deletes the old one.
 type AccessControlListParameters struct {
 	// ResourceName is the name of the resource.
 	ResourceName string `json:"resourceName"`
